@@ -1078,7 +1078,7 @@ impl App {
     /// 总览卡片的底板与交互：悬停时浮起、描上主色并在底边亮起一道光；点击进入对应详情。返回悬停程度。
     fn overview_card_frame(&mut self, c: &Card, rect: [f32; 4], view: View, key: &str, color: Color32) -> f32 {
         let [x, y, w, h] = rect;
-        let response = c.hit(x, y, w, h, ("performance-card", key)).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let response = c.hit(x, y, w, h, ("performance-card", key));
         let (hover, press) = c.hover_t(&response);
         c.fill(x, y, w, h, 11., mix(SURFACE, RAISED, hover * 0.8));
         c.vgrad(x, y, w, h, 11., alpha(color, 0.), alpha(color, 0.035 + 0.03 * hover));
@@ -1659,7 +1659,7 @@ impl App {
                 for style in BarStyle::ALL {
                     let selected = self.settings.performance_bar == style;
                     let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 46.), egui::Sense::click());
-                    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let response = response;
                     let fill = if selected {
                         theme_color(&ctx, Color32::from_rgb(46, 52, 62), Color32::from_rgb(232, 241, 252))
                     } else if response.hovered() {

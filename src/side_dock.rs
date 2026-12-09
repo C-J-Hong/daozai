@@ -173,11 +173,17 @@ impl App {
                     c.text(cx, top + 14.0, &minute, 13.5, W::Bold, theme::WHITE, H::Center);
                     if self.settings.clock_seconds {c.text(cx,top+28.0,text.rsplit(':').next().unwrap_or("--"),12.0,W::Bold,theme::GRAY,H::Center);}
                 }
-                SideItem::Date(_) => if let Some(day)=resident_day {day.draw_side(c,cx,mid);},
+                SideItem::Date(_) => if let Some(day)=resident_day {
+                    day.draw_side(c,cx,mid);
+                    if !self.open && c.hit(cx-16.0,mid-h/2.0,32.0,h,"side-date").clicked(){self.show_page(crate::app::CALENDAR_PAGE);}
+                },
                 SideItem::Weather => self.draw_side_weather(c,cx,mid),
                 SideItem::Wireless=>self.draw_wireless_side(c,cx,mid),
                 SideItem::Battery => paint::battery(c, cx, mid, env.battery, env.charging, 0.72),
-                SideItem::Music => paint::playback_bars(c, cx, mid, self.t, self.media.playing, theme::WHITE),
+                SideItem::Music => {
+                    paint::playback_bars(c, cx, mid, self.t, self.media.playing, theme::WHITE);
+                    if c.hit(cx-10.0,mid-9.0,20.0,18.0,"side-music").clicked(){self.show_page(crate::app::MUSIC_PAGE);}
+                },
                 SideItem::Focus => {
                     let minutes = (self.pomo.remaining / 60.0).ceil().max(0.0) as u32;
                     let color = if self.pomo.phase == Phase::Focus { theme::RED_TOP } else { theme::GREEN };

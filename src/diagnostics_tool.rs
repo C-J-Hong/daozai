@@ -201,6 +201,7 @@ mod archive {
                 | "island_lyrics"
                 | "render_compat"
                 | "calendar_auto_sync"
+                | "calendar_show_events"
                 | "mail_enabled" => flag,
                 "visible_pages" => {
                     value.len() <= PAGE_COUNT

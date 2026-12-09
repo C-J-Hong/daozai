@@ -74,7 +74,7 @@ impl ResidentDay {
         }
     }
 
-    pub(crate) fn group_width(&self, ctx: &egui::Context, clock: Option<&str>) -> f32 {
+    pub(crate) fn group_width(&self, ctx: &egui::Context, clock: Option<&str>, lead: f32) -> f32 {
         let measure = |text: &str, size: f32, weight: W| {
             ctx.fonts(|fonts| {
                 fonts
@@ -96,40 +96,52 @@ impl ResidentDay {
                 measure(date, DATE_SIZE, W::Semibold).max(lunar_width(lunar, DOUBLE_LUNAR))
             }
         };
-        let clock_space = clock.map_or(0.0, |clock| {
-            let width = if let Some((period, digits)) = clock.split_once(' ') {
-                measure(period, size::PILL_CLOCK * 0.72, W::Semibold)
-                    + 4.0
-                    + measure(digits, size::PILL_CLOCK, W::Bold)
-            } else {
-                measure(clock, size::PILL_CLOCK, W::Bold)
-            };
-            width + CLOCK_GAP
-        });
+        let clock_space = match clock {
+            Some(clock) => {
+                let width = if let Some((period, digits)) = clock.split_once(' ') {
+                    measure(period, size::PILL_CLOCK * 0.72, W::Semibold)
+                        + 4.0
+                        + measure(digits, size::PILL_CLOCK, W::Bold)
+                } else {
+                    measure(clock, size::PILL_CLOCK, W::Bold)
+                };
+                width + CLOCK_GAP + lead
+            }
+            None => lead,
+        };
         clock_space + date_width
     }
 
     /// 和设置中的常驻排序预览使用同一套位置和色彩。
     pub(crate) fn draw_group(&self, c: &Card, center_x: f32, clock: Option<&str>) {
-        let left = center_x - self.group_width(c.ui.ctx(), clock) / 2.0;
+        let left = center_x - self.group_width(c.ui.ctx(), clock, 0.0) / 2.0;
         if let Some(clock) = clock {
             paint::clock(c, left, 21.0, clock, size::PILL_CLOCK);
         }
-        self.draw_after_clock(c, left, clock);
+        self.draw_after_clock(c, left, clock, 0.0);
     }
 
-    pub(crate) fn draw_after_clock(&self, c: &Card, left: f32, clock: Option<&str>) {
+    /// 日期文字的起点和宽度，不含旁边的时钟。`lead` 是时钟和分割线之间留给减号的宽度。
+    pub(crate) fn date_span(&self, c: &Card, left: f32, clock: Option<&str>, lead: f32) -> (f32, f32) {
+        let x = match clock {
+            Some(clock) => left + paint::clock_width(c, clock, size::PILL_CLOCK) + CLOCK_GAP + lead,
+            None => left + lead,
+        };
+        (x, self.group_width(c.ui.ctx(), None, 0.0))
+    }
+
+    pub(crate) fn draw_after_clock(&self, c: &Card, left: f32, clock: Option<&str>, lead: f32) {
         let x = if let Some(clock) = clock {
             let right = left + paint::clock_width(c, clock, size::PILL_CLOCK);
             c.seg(
-                (right + 6.0, 7.0),
-                (right + 6.0, 23.0),
+                (right + 6.0 + lead, 7.0),
+                (right + 6.0 + lead, 23.0),
                 0.6,
                 Color32::from_gray(68),
             );
-            right + CLOCK_GAP
+            right + CLOCK_GAP + lead
         } else {
-            left
+            left + lead
         };
         match self {
             Self::Gregorian { date, .. } => c.centered_text(

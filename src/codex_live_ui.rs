@@ -41,9 +41,7 @@ impl Panel {
         } else {
             format!("待处理 {pending}")
         };
-        let button = control
-            .hit(289.0, 5.0, 58.0, 24.0, "codex-live-heading")
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let button = control.hit(289.0, 5.0, 58.0, 24.0, "codex-live-heading");
         control.fill(
             289.0,
             6.0,

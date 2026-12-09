@@ -3066,6 +3066,136 @@ fn hover_expands_with_overshoot_and_leave_collapses() {
 }
 
 #[test]
+fn click_to_expand_ignores_hover_until_clicked_and_still_closes_on_leave() {
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    assert!(!h.app.settings.click_to_expand, "默认仍是悬停展开");
+    h.app.settings.click_to_expand = true;
+    h.app.settings.show_weather = false;
+    h.app.settings.show_performance = false;
+    h.app.settings.show_bluetooth = false;
+    h.app.settings.pet = false;
+    h.app.settings.save();
+    assert!(crate::model::Settings::load().click_to_expand);
+    let island = Pos2::new(WIN_W / 2.0, 12.0);
+    h.hover(island, 1.2);
+    assert!(!h.app.open, "点击展开时，鼠标停在岛上不应打开");
+    assert!(h.app.progress() < 0.1, "悬停也不应先胀开");
+    h.click(island);
+    assert!(h.app.open, "单击后应展开");
+    for _ in 0..60 {
+        h.hover(island, 1.0 / 60.0);
+    }
+    assert!(h.app.progress() > 0.9, "单击后应展开到位");
+    h.cursor = Some(Pos2::new(WIN_W / 2.0, PH + 30.0));
+    for _ in 0..40 {
+        h.frame(vec![]);
+    }
+    assert!(!h.app.open && h.app.progress() < 0.02, "移开后仍应收起");
+}
+
+#[test]
+fn click_to_expand_hides_collapsed_bar_tooltips() {
+    use crate::{app::PERFORMANCE_PAGE, performance::BarStyle};
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    h.app.settings.click_to_expand = true;
+    h.app.set_page_visible(PERFORMANCE_PAGE, true);
+    h.app.settings.performance_bar = BarStyle::Pulse;
+    for _ in 0..40 { h.frame(vec![]); }
+    let badge = h.ctx.read_response(egui::Id::new(("card", true, "performance-open"))).expect("应绘制性能徽标");
+    let bottom = h.region.bottom();
+    h.hover(badge.rect.center(), 1.2);
+    assert!(!h.app.open, "悬停性能条不应展开");
+    assert!(!h.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text()=="打开系统性能")), "收起时不弹说明，避免窗口突然变高");
+    assert!(h.region.bottom() < bottom + 8.0, "提示不应撑高收起窗口");
+    h.click(badge.rect.center());
+    assert!(h.app.open && h.app.page == PERFORMANCE_PAGE, "单击性能条仍应打开性能页");
+}
+
+#[test]
+fn click_to_expand_closes_a_feature_page_when_the_pointer_leaves() {
+    use crate::{app::PERFORMANCE_PAGE, performance::BarStyle};
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    h.app.settings.click_to_expand = true;
+    h.app.set_page_visible(PERFORMANCE_PAGE, true);
+    h.app.settings.performance_bar = BarStyle::Pulse;
+    for _ in 0..40 { h.frame(vec![]); }
+    let badge = h.ctx.read_response(egui::Id::new(("card", true, "performance-open"))).expect("应绘制性能徽标");
+    h.click(badge.rect.center());
+    assert!(h.app.open);
+    h.hover(badge.rect.center(), 1.2);
+    assert!(h.app.open, "指针还在展开的岛上应保持打开");
+    h.cursor = Some(Pos2::new(8.0, WIN_H - 8.0));
+    for _ in 0..24 { h.frame(vec![]); }
+    assert!(!h.app.open, "离开后应马上收起，不能再固定停留数秒");
+}
+
+#[test]
+fn click_to_expand_opens_music_and_the_resident_date_on_their_own_pages() {
+    use crate::app::{CALENDAR_PAGE, MUSIC_PAGE};
+    use crate::model::ResidentDate;
+    use crate::smtc::MediaKind;
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    h.app.settings.click_to_expand = true;
+    h.app.page = 4;
+    h.media = crate::smtc::NowPlaying {
+        title: "歌曲".into(),
+        artist: "歌手".into(),
+        source: "cloudmusic.exe".into(),
+        playback_type: MediaKind::Music,
+        ..Default::default()
+    };
+    for _ in 0..20 { h.frame(vec![]); }
+    assert!(!h.app.open && h.app.page == 4, "点音乐前应停在上次的页面，实际 open={} page={}", h.app.open, h.app.page);
+    let music = h.ctx.read_response(egui::Id::new(("card", true, "header-music"))).expect("收起时应能点音乐条");
+    h.click(music.rect.center());
+    assert!(h.app.open && h.app.page == MUSIC_PAGE, "点音乐条应进入音乐页");
+
+    h.app.open = false;
+    h.app.settings.resident_date = ResidentDate::Gregorian;
+    for _ in 0..20 { h.frame(vec![]); }
+    let date = h.ctx.read_response(egui::Id::new(("card", true, "resident-date"))).expect("收起时应能点日期");
+    h.click(date.rect.center());
+    assert!(h.app.open && h.app.page == CALENDAR_PAGE, "点日期应进入日程页");
+}
+
+#[test]
+fn click_to_expand_keeps_the_wide_bar_open_when_the_pointer_is_past_the_panel() {
+    use crate::app::{BLUETOOTH_PAGE, PW};
+    use crate::bt::{Device, DeviceKind};
+    use crate::performance::{BarStyle, Metric};
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    h.app.settings.click_to_expand = true;
+    h.app.set_page_visible(BLUETOOTH_PAGE, true);
+    h.app.settings.show_bluetooth = true;
+    h.app.set_page_visible(crate::app::PERFORMANCE_PAGE, true);
+    h.app.settings.show_performance = true;
+    h.app.settings.performance_bar = BarStyle::Custom;
+    h.app.settings.performance_metrics = Metric::ALL.iter().fold(0, |bits, metric| bits | metric.bit());
+    h.bt = vec![
+        Device { id: "buds".into(), name: "Buds".into(), battery: Some(90), kind: DeviceKind::Headphones, ..Default::default() },
+        Device { id: "phone".into(), name: "Phone".into(), battery: Some(100), kind: DeviceKind::Phone, ..Default::default() },
+    ];
+    for _ in 0..30 { h.frame(vec![]); }
+    let right = h.ctx.read_response(egui::Id::new(("card", true, ("wireless-resident", "phone"))))
+        .or_else(|| h.ctx.read_response(egui::Id::new(("card", true, ("wireless-resident", "buds")))))
+        .expect("应能点到靠右的无线设备");
+    let point = Pos2::new(right.rect.right() - 2.0, right.rect.center().y);
+    assert!(point.x > WIN_W / 2.0 + PW / 2.0, "这个点应落在展开面板右侧之外，实际 x={}", point.x);
+    h.click(point);
+    assert!(h.app.open && h.app.page == BLUETOOTH_PAGE, "点右侧设备应展开到无线设备页");
+    h.hover(point, 0.6);
+    assert!(h.app.open, "指针还停在原来的图标上时不应因为面板变窄而收起");
+    h.cursor = Some(Pos2::new(8.0, WIN_H - 8.0));
+    for _ in 0..24 { h.frame(vec![]); }
+    assert!(!h.app.open, "真正离开收起条后仍应马上收起");
+}
+
+#[test]
 fn browser_minimal_preserves_preferences_and_restores_the_previous_mode(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
     h.app.settings.pet=true;h.app.settings.minimal=false;h.browser_at_top=Some(true);
@@ -5140,8 +5270,16 @@ fn music_mascot_plays_new_expressions_and_resumes_after_interruptions(){
 #[test]
 fn selecting_permanent_mascot_or_minimal_applies_the_selected_mode(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
+    h.app.settings.pet=true;
     h.app.set_minimal(true);for _ in 0..90 {h.frame(vec![]);}
-    assert!(h.app.settings.minimal && !h.app.settings.pet && h.region.height()<20.0);
+    assert!(h.app.settings.minimal && h.app.settings.pet && !h.app.pet_enabled() && h.region.height()<20.0, "极简时藏起吉祥物，但开关保持打开");
+    h.app.set_minimal(false);for _ in 0..90 {h.frame(vec![]);}
+    assert!(h.app.settings.pet && !h.app.settings.minimal && h.app.pet_enabled() && h.region.height()>30.0, "关闭极简后恢复原来打开的吉祥物");
+    h.app.set_pet(false);
+    h.app.set_minimal(true);
+    h.app.set_minimal(false);
+    assert!(!h.app.settings.pet && !h.app.settings.minimal, "原本关闭的吉祥物在退出极简后仍关闭");
+    h.app.set_minimal(true);
     h.app.set_pet(true);for _ in 0..90 {h.frame(vec![]);}
     assert!(h.app.settings.pet && !h.app.settings.minimal && h.region.height()>30.0);
     let saved=crate::model::Settings::load();assert!(saved.pet && !saved.minimal);
@@ -6596,6 +6734,116 @@ fn calendar_agenda_starts_today_and_lists_only_days_with_events() {
     h.click_text("日历");
     assert!(!h.app.calendar.agenda);
     assert_eq!(h.app.calendar.view.day,yesterday);
+}
+
+#[test]
+fn hiding_events_removes_the_tabs_and_spreads_the_month() {
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.app.open_calendar(None);
+    h.hover(H::local(300.0,60.0),1.0);
+    let has=|h:&H,label:&str| h.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text()==label));
+    assert!(has(&h,"列表") && has(&h,"日历"), "默认应保留日历和列表");
+    h.app.settings.calendar_show_events=false;
+    h.app.settings.save();
+    assert!(!crate::model::Settings::load().calendar_show_events);
+    h.frame(vec![]);
+    assert!(!has(&h,"列表") && !has(&h,"当天暂无日程") && !has(&h,"＋ 新增"), "关闭后不应再显示日程列表和新增按钮");
+    let sunday=h.shapes.iter().filter_map(|s| match &s.shape {
+        egui::Shape::Text(t) if t.galley.text()=="日" => Some(t.visual_bounding_rect().center().x),
+        _ => None,
+    }).fold(0.0_f32, f32::max);
+    assert!(sunday>300.0, "月历应铺到窗口右侧，星期日实际在 {sunday}");
+}
+
+#[test]
+fn shelf_without_clipboard_uses_a_page_title_instead_of_tabs() {
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.app.show_page(3);
+    h.hover(H::local(300.0,60.0),1.0);
+    let has=|h:&H,label:&str| h.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text()==label));
+    assert!(has(&h,"置物架") && has(&h,"剪贴板"), "开启剪贴板记录时应显示两个分栏");
+    h.app.settings.clipboard_history=false;
+    h.app.shelf_tab=1;
+    h.frame(vec![]);
+    assert_eq!(h.app.shelf_tab,0);
+    assert!(has(&h,"置物") && has(&h,"架"), "关闭后应显示置物架标题");
+    assert!(!has(&h,"剪贴板") && !has(&h,"置物架"), "关闭后不应再显示分栏");
+    assert!(has(&h,"把文件拖到这儿"), "内容应只留置物架");
+}
+
+#[test]
+fn yield_button_shrinks_to_a_line_without_turning_on_minimal_mode() {
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.app.settings.yield_button=true;
+    h.app.settings.resident_date=crate::model::ResidentDate::Lunar;
+    for _ in 0..20 { h.frame(vec![]); }
+    assert!(h.ctx.read_response(egui::Id::new("yield-to-line")).is_none(), "悬停展开时，收起的岛不显示减号");
+    h.hover(Pos2::new(WIN_W/2.0,12.0),0.6);
+    assert!(h.app.open, "悬停仍应能展开");
+    assert!(h.ctx.read_response(egui::Id::new("yield-to-line")).is_some(), "展开后也应显示临时收起按钮");
+    h.click(h.ctx.read_response(egui::Id::new("yield-to-line")).unwrap().rect.center());
+    for _ in 0..40 { h.frame(vec![]); }
+    assert!(h.app.effective_minimal() && !h.app.settings.minimal && !h.app.open, "应收成细线，但不能打开极简刘海开关");
+    assert!(h.hit.height()<12.0);
+    h.hover(h.hit.center(), 1.2);
+    assert!(!h.app.open, "临时细线不能被鼠标悬停展开");
+    h.click(h.hit.center());
+    for _ in 0..20 { h.frame(vec![]); }
+    assert!(!h.app.effective_minimal() && !h.app.settings.minimal);
+    assert!(h.hit.height()>20.0, "再点细线应恢复原来的岛");
+
+    h.cursor=None;
+    h.frame(vec![egui::Event::PointerGone]);
+    h.app.settings.minimal=true;
+    for _ in 0..90 { h.frame(vec![]); }
+    assert!(h.ctx.read_response(egui::Id::new("yield-to-line")).is_none(), "极简刘海开着时不显示这个按钮");
+    assert!(h.app.settings.minimal && h.hit.height()<12.0);
+}
+
+#[test]
+fn yield_restore_click_does_not_expand_when_click_to_expand_is_on() {
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.app.settings.yield_button=true;
+    h.app.settings.click_to_expand=true;
+    for _ in 0..20 { h.frame(vec![]); }
+    h.click(h.ctx.read_response(egui::Id::new("yield-to-line")).expect("应显示临时收起按钮").rect.center());
+    for _ in 0..40 { h.frame(vec![]); }
+    assert!(h.app.effective_minimal() && !h.app.settings.minimal && h.hit.height()<12.0);
+    h.click(h.hit.center());
+    for _ in 0..30 { h.frame(vec![]); }
+    assert!(!h.app.effective_minimal() && !h.app.settings.minimal && !h.app.open, "点细线只恢复，不能顺势展开");
+    assert!(h.hit.height()>20.0 && h.hit.height()<80.0);
+}
+
+#[test]
+fn temporary_minimal_keeps_wireless_devices_when_the_bar_is_full() {
+    use crate::app::BLUETOOTH_PAGE;
+    use crate::bt::{Device, DeviceKind};
+    use crate::performance::{BarStyle, Metric};
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.app.settings.yield_button=true;
+    h.app.settings.click_to_expand=true;
+    h.app.settings.resident_date=crate::model::ResidentDate::Lunar;
+    h.app.set_page_visible(BLUETOOTH_PAGE, true);
+    h.app.settings.show_bluetooth=true;
+    h.app.set_page_visible(crate::app::PERFORMANCE_PAGE, true);
+    h.app.settings.show_performance=true;
+    h.app.settings.performance_bar=BarStyle::Dashboard;
+    h.app.settings.performance_metrics=Metric::ALL.iter().fold(0, |bits, metric| bits | metric.bit());
+    h.bt=vec![
+        Device { id: "buds".into(), name: "Buds".into(), battery: Some(60), kind: DeviceKind::Headphones, ..Default::default() },
+        Device { id: "mouse".into(), name: "Mouse".into(), battery: Some(100), kind: DeviceKind::Mouse, ..Default::default() },
+    ];
+    for _ in 0..30 { h.frame(vec![]); }
+    assert!(h.ctx.read_response(egui::Id::new(("card", true, ("wireless-resident", "mouse")))).is_some()
+        || h.ctx.read_response(egui::Id::new(("card", true, ("wireless-resident", "buds")))).is_some(),
+        "临时极简刘海不应把无线设备挤出常驻条");
+    assert!(h.app.requested_horizontal_width()>=WIN_W, "放不下时应请求更宽的窗口");
 }
 
 #[test]

@@ -846,7 +846,7 @@ impl App {
         let current=if qweather{self.weather_source.config.location.as_ref().map(|l|l.position.clone())}else{self.settings.weather_position.clone()};
         for (i,(position,label,detail)) in rows.iter().enumerate() {
             let ry=y+5.0+i as f32*row;
-            let hit=p.hit(x+4.0,ry,w-8.0,row-1.0,("weather-picker-row",i)).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let hit=p.hit(x+4.0,ry,w-8.0,row-1.0,("weather-picker-row",i));
             let selected=*position==current;
             let (hover,_)=p.hover_t(&hit);
             if selected || hover>0.0 {p.fill(x+4.0,ry,w-8.0,row-1.0,7.0,Color32::from_white_alpha(if selected{14}else{(hover*10.0) as u8}));}
@@ -866,7 +866,7 @@ impl App {
         }
         let my=y+5.0+rows.len() as f32*row;
         p.seg((x+12.0,my+0.5),(x+w-12.0,my+0.5),0.7,Color32::from_white_alpha(18));
-        let manage=p.hit(x+4.0,my+2.0,w-8.0,row-2.0,"weather-picker-manage").on_hover_cursor(egui::CursorIcon::PointingHand);
+        let manage=p.hit(x+4.0,my+2.0,w-8.0,row-2.0,"weather-picker-manage");
         let (hover,_)=p.hover_t(&manage);
         if hover>0.0 {p.fill(x+4.0,my+2.0,w-8.0,row-2.0,7.0,Color32::from_white_alpha((hover*10.0) as u8));}
         let full=if qweather{self.weather_source.config.saved.len()}else{self.settings.weather_saved.len()}>=weather::MAX_CITIES;
@@ -954,7 +954,7 @@ impl App {
         // 面板最后注册，命中优先级最高。
         let snapshot=self.weather.snapshot.clone();
         let (x,y,w,h)=self.weather_place_trigger(c,snapshot.as_ref());
-        let place=c.hit(x,y,w,h,"weather-place").on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(crate::tr!("切换城市", "Switch city"));
+        let place=c.hit(x,y,w,h,"weather-place").on_hover_text(crate::tr!("切换城市", "Switch city"));
         let (hover,_)=c.hover_t(&place);
         if hover>0.0 {c.fill(x,y,w,h,h/2.0,Color32::from_white_alpha((hover*14.0) as u8));}
         if place.clicked() {self.weather.picker_open=!self.weather.picker_open;}
@@ -984,12 +984,12 @@ impl App {
             c.hit(116.0,footer-11.0,100.0,15.0,"qweather-forecast-stamp").on_hover_text(crate::tr!("预报上次获取：{}", "Last forecast update: {}";crate::weather_source_ui::updated_at(forecast_at)));
             let sources=self.weather.snapshot.as_ref().map(|s|s.attributions.join("\n")).unwrap_or_default();
             c.text(24.0,footer,crate::tr!("数据归因 ⓘ", "Credits ⓘ"),9.5,W::Regular,theme::GRAY,H::Left);
-            if c.hit(20.0,footer-12.0,86.0,16.0,"qweather-attributions").on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(crate::tr!("天气服务由和风天气驱动\n{sources}\n七日预报降水概率：日夜较高值", "Weather powered by QWeather\n{sources}\n7-day precipitation chance: higher of day and night";)).clicked(){
+            if c.hit(20.0,footer-12.0,86.0,16.0,"qweather-attributions").on_hover_text(crate::tr!("天气服务由和风天气驱动\n{sources}\n七日预报降水概率：日夜较高值", "Weather powered by QWeather\n{sources}\n7-day precipitation chance: higher of day and night";)).clicked(){
                 let link=self.weather.snapshot.as_ref().and_then(|s|s.attributions.iter().find(|s|url::Url::parse(s).is_ok_and(|u|u.scheme()=="https"))).map(String::as_str).unwrap_or("https://dev.qweather.com/docs/terms/attribution/");
                 cmds.push(Cmd::OpenUrl(link.into()));
             }
         }
-        if c.hit(404.0-source_w,footer-11.0,source_w,15.0,"weather-source").on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(crate::tr!("天气数据来自{}，点击打开官网", "Weather data by {}. Click to open the website.";source_label)).clicked() {
+        if c.hit(404.0-source_w,footer-11.0,source_w,15.0,"weather-source").on_hover_text(crate::tr!("天气数据来自{}，点击打开官网", "Weather data by {}. Click to open the website.";source_label)).clicked() {
             cmds.push(Cmd::OpenUrl(source.url().into()));
         }
 
@@ -1019,10 +1019,10 @@ impl App {
         ));
 
         let solar=self.weather.solar_open;
-        let response=c.hit(36.0,34.0,347.0,if solar {WEATHER_H-48.0} else {88.0},"weather-view").on_hover_cursor(egui::CursorIcon::PointingHand);
+        let response=c.hit(36.0,34.0,347.0,if solar {WEATHER_H-48.0} else {88.0},"weather-view");
         let mut forecast_hover=false;
         if !solar {
-            let forecast=c.hit(24.0,122.0,371.0,94.0,"weather-forecast").on_hover_cursor(egui::CursorIcon::PointingHand);
+            let forecast=c.hit(24.0,122.0,371.0,94.0,"weather-forecast");
             forecast_hover=forecast.hovered();
             let hourly=self.weather.hourly_open;
             let mut toggle=forecast.clicked();
@@ -1034,7 +1034,7 @@ impl App {
                 forecast.on_hover_text(crate::tr!("查看未来 12 小时预报", "View next 12 hours"));
                 if source!=crate::weather_source_ui::Provider::Qweather {
                     let w=c.text(26.0,footer,crate::tr!("看逐小时 ›", "Hourly ›"),8.5,W::Regular,theme::GRAY,H::Left);
-                    toggle |= c.hit(24.0,219.0,w+4.0,12.0,"weather-hourly-entry").on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+                    toggle |= c.hit(24.0,219.0,w+4.0,12.0,"weather-hourly-entry").clicked();
                 }
             }
             if toggle { self.weather.hourly_open=!hourly; }
@@ -1271,7 +1271,7 @@ pub(crate) fn city_row(ui: &mut egui::Ui, selected: bool, removable: bool, title
         Some(ui.interact(remove_rect, response.id.with("remove"), egui::Sense::click()).on_hover_text(crate::tr!("删除这个城市", "Remove this city")))
     } else { None };
     let row_hover = response.hovered() && !remove.as_ref().is_some_and(|r| r.hovered());
-    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let response = response;
     let hover = ctx.animate_bool_with_time(response.id, row_hover, 0.12);
     let pick = ctx.animate_bool_with_time(response.id.with("selected"), selected, 0.18);
     let base = color(&ctx, Color32::from_rgb(35, 35, 38), Color32::WHITE);
@@ -1326,7 +1326,7 @@ pub(crate) fn city_option(ui: &mut egui::Ui, position: &weather::Position, chose
     let ctx = ui.ctx().clone();
     let width = ui.available_width().max(220.0);
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 44.0), egui::Sense::click());
-    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let response = response;
     let hover = ctx.animate_bool_with_time(response.id, response.hovered(), 0.1);
     let accent = color(&ctx, Color32::from_rgb(96, 164, 255), Color32::from_rgb(34, 108, 220));
     let fill = if chosen { paint::alpha(accent, 0.16) } else { color(&ctx, Color32::from_white_alpha((hover * 14.0) as u8), Color32::from_black_alpha((hover * 10.0) as u8)) };

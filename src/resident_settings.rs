@@ -60,7 +60,7 @@ impl crate::app::App {
         let clock=self.settings.show_clock.then_some(clock_text.as_str());
         let day=ResidentDay::new(self.settings.resident_date,now.date_naive());
         if let Some(day)=&day {
-            layout.set_clock_width(day.group_width(ui.ctx(),clock));
+            layout.set_clock_width(day.group_width(ui.ctx(),clock,0.0));
         }else{
             if self.settings.clock_period!=0 { layout.widen_clock(40.0); }
             if self.settings.clock_seconds { layout.widen_clock(24.0); }

@@ -1,7 +1,7 @@
 //! 状态页敏感值的临时显隐。
 
 use crate::{app::Env, paint::Card};
-use eframe::egui::{self, CursorIcon, Id};
+use eframe::egui::{self, Id};
 use std::{hash::Hash, time::Duration};
 
 pub(crate) const MASKED_VALUE: &str = "••••";
@@ -109,9 +109,7 @@ impl SensitiveValues {
                 return (true, true);
             }
         }
-        let response = c
-            .hit(x, y, width, height, id)
-            .on_hover_cursor(CursorIcon::PointingHand);
+        let response = c.hit(x, y, width, height, id);
         if response.clicked() {
             if until.is_some() {
                 clear_sensitive_reveal(ctx);

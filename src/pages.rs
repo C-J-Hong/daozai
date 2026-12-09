@@ -787,9 +787,9 @@ impl App {
     pub(crate) fn page_shelf(&mut self, c: &Card, header: &Card, env: &Env, cmds: &mut Vec<Cmd>) {
         let n = self.shelf.items.len();
         let drag = self.drag_a;
-        // 拖文件进来时回到「文件」分栏。
-        if drag > 0.002 { self.shelf_tab = 0; }
-        self.shelf_tabs(header, 13.0);
+        // 拖文件进来时回到「文件」分栏。剪贴板关闭后不再提供分栏，只留置物架。
+        if drag > 0.002 || !self.settings.clipboard_history { self.shelf_tab = 0; }
+        if self.settings.clipboard_history { self.shelf_tabs(header, 13.0); }
         let header=header.shifted(-self.right_header_shift(),0.0);
         if self.shelf_tab == 1 {
             self.page_clipboard(c, &header, env, cmds);

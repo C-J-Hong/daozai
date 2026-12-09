@@ -2590,6 +2590,11 @@ impl App {
                                     }).response
                             });
                         });
+                        settings_card(ui, |ui| {
+                            setting_row(ui, crate::tr!("临时极简刘海", "Temporary minimal"),
+                                crate::tr!("在岛上显示一个减号。点一下暂时收成极简刘海，点击极简刘海恢复。不会打开极简刘海，极简刘海开着时不显示。", "Show a minus on the island. Click it to temporarily shrink to Minimal Mode, then click that line to restore. This does not turn on the Minimal Mode switch, and it stays hidden while Minimal Mode is on."),
+                                &mut self.settings.yield_button);
+                        });
                         settings_label(ui,crate::tr!("设置页外观", "Settings Appearance"));
                         settings_card(ui,|ui|{
                             use crate::settings_theme::SettingsTheme;
@@ -2731,6 +2736,18 @@ impl App {
                         });
                         settings_label(ui,crate::tr!("岛体显示", "Island Display"));
                         settings_card(ui,|ui|{
+                            settings_control_row_right(ui,crate::tr!("展开方式", "Opening"),|ui|{
+                                settings_segmented(ui,&mut self.settings.click_to_expand,&[
+                                    (false,crate::tr!("悬停展开", "Hover")),
+                                    (true,crate::tr!("点击展开", "Click")),
+                                ],84.0);
+                            });
+                            settings_hint(ui,if self.settings.click_to_expand {
+                                crate::tr!("单击岛仔后展开，鼠标离开后收起。", "Click the island to open it. It closes when the pointer leaves.")
+                            } else {
+                                crate::tr!("鼠标移到岛上后展开，离开后收起。", "Move the pointer onto the island to open it. It closes when the pointer leaves.")
+                            });
+                            ui.separator();
                             let mut minimal=self.settings.minimal;
                             setting_row(ui,crate::tr!("极简刘海", "Minimal Mode"),crate::tr!("收起时显示一条细线", "Show a thin line when collapsed"),&mut minimal);
                             if minimal!=self.settings.minimal {self.set_minimal(minimal);}
@@ -3226,6 +3243,8 @@ impl App {
                         ui.add_enabled_ui(on,|ui|{
                         settings_label(ui,crate::tr!("设置", "Settings"));
                         settings_card(ui,|ui|{
+                            setting_row(ui,crate::tr!("显示日程", "Show events"),crate::tr!("展开时同时显示月历和当天日程。关闭后去掉「日历 / 列表」，只把月历铺满窗口。", "Show the month and the day's events together. When off, the month calendar fills the window."),&mut self.settings.calendar_show_events);
+                            ui.separator();
                             setting_row(ui,crate::tr!("自动同步", "Auto Sync"),crate::tr!("每 5 分钟更新日程；关闭后可点「立即同步」", "Refresh events every 5 minutes. You can also sync manually."),&mut self.settings.calendar_auto_sync);
                             ui.separator();
                             setting_choices(ui,crate::tr!("会议提前", "Alert Lead"),&mut self.settings.mail_ics,[5,15,30],crate::tr!("分钟", " min"));

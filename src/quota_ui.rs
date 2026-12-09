@@ -136,8 +136,13 @@ fn color_picker(ui:&mut egui::Ui,provider:Provider,value:&mut Accent){
         ui.label(egui::RichText::new(value.label()).size(12.0).color(theme::GRAY));
     });
 }
+pub(crate) fn set_bar_tooltips_suppressed(ctx:&egui::Context,suppressed:bool){
+    ctx.data_mut(|data|data.insert_temp(egui::Id::new("suppress-bar-tooltip"),suppressed));
+}
 pub(crate) fn bar_tooltip(response:egui::Response,text:String)->egui::Response{
     let ctx=&response.ctx;let id=response.id.with("bar-tooltip");
+    // 点击展开时岛保持收起，提示会把原生窗口突然撑高，看起来像顿了一帧。
+    if ctx.data(|data|data.get_temp::<bool>(egui::Id::new("suppress-bar-tooltip")).unwrap_or(false)){return response;}
     if response.hovered()&&!ctx.input(|i|i.pointer.any_down()){
         let now=ctx.input(|i|i.time);
         let since=ctx.data_mut(|data|*data.get_temp_mut_or_insert_with(id,||now));

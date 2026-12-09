@@ -892,6 +892,8 @@ pub struct App {
     leave_since: Option<f64>,
     /// 本次展开前的悬停范围，以画布中心为原点。
     hover_open_area: Option<Rect>,
+    /// 收起时的命中范围。点击展开后面板变窄，指针还停在原来的图标上时仍算没有离开。
+    collapsed_hover_area: Option<Rect>,
     /// 前台切换导致的强制收起：光标离开前不再自动展开。
     pub hover_lock: bool,
     pub(crate) reveal: f32,
@@ -1007,6 +1009,8 @@ pub struct App {
     pub displays:Vec<crate::display_layout::Display>,
     browser_at_top:bool,
     browser_minimal_active:bool,
+    /// 临时让开。不写入极简刘海开关，点细线后恢复。
+    yielded:bool,
     /// 毛玻璃着色量（平滑过渡，避免背景变化时闪烁）；0 表示尚未初始化。
     glass_tint:f32,
     pub(crate) fluid:crate::fluid::Fluid,
@@ -1015,6 +1019,8 @@ pub struct App {
     fluid_title:String,
     screen:Option<Rect>,
     horizontal_width: f32,
+    /// 临时极简刘海的减号把常驻条撑过窗口时，请求把窗口放宽到这个宽度。
+    bar_horizontal_width: f32,
     pub(crate) settings_focus_requested:bool,
     pub(crate) settings_tab:usize,
     #[cfg(feature="sdk-js")]
@@ -1175,7 +1181,7 @@ impl App {
             open: false,
             hover_since: None,
             leave_since: None,
-            hover_open_area: None,
+            hover_open_area: None, collapsed_hover_area: None,
             hover_lock: false,
             hold_open: false,
             hold_slot: 0.0,
@@ -1265,7 +1271,7 @@ impl App {
             #[cfg(feature="sdk-js")]
             settings_plugin:None,
             mouse_passthrough_enabled: false,
-            forced_open_until:0.0, settings_open:false, settings_window:std::sync::Arc::new(std::sync::Mutex::new(crate::settings_window::State::load())), displays:Vec::new(), browser_at_top:false, browser_minimal_active:false, glass_tint:0.0, fluid:Default::default(), fluid_origin:Pos2::ZERO, fluid_art:None, fluid_title:String::new(), screen:None, horizontal_width:WIN_W, settings_focus_requested:false, settings_tab:0, settings_category:0, messenger_statuses:Default::default(), notification_apps:model::NotificationApps::load(), subpage:None, task_dialog:None,
+            forced_open_until:0.0, settings_open:false, settings_window:std::sync::Arc::new(std::sync::Mutex::new(crate::settings_window::State::load())), displays:Vec::new(), browser_at_top:false, browser_minimal_active:false, yielded:false, glass_tint:0.0, fluid:Default::default(), fluid_origin:Pos2::ZERO, fluid_art:None, fluid_title:String::new(), screen:None, horizontal_width:WIN_W, bar_horizontal_width:WIN_W, settings_focus_requested:false, settings_tab:0, settings_category:0, messenger_statuses:Default::default(), notification_apps:model::NotificationApps::load(), subpage:None, task_dialog:None,
             listener_status: crate::tr!("尚未连接", "Not connected").into(),
             notification_bell_until: 0.0, notification_bell_at: -10.0, notice: None, hud_notice: None, hud_alpha: 0.0, notice_width:Spring::new(0.0,CLOSE.0,CLOSE.1), notice_details:false, pending_messengers:Vec::new(), messenger_scroll:0.0, alerts: Default::default(), history: Default::default(), pending: vec![],
             #[cfg(windows)]
@@ -1898,7 +1904,14 @@ impl App {
         self.notice=None;
         self.go(page,1.0);
         self.expand_page();
-        self.forced_open_until=self.t+4.0;
+        // 悬停展开会多留几秒，方便点开后移开指针。点击展开则与悬停停留规则相同：指针还在就保持，离开就收起。
+        // 收起条比展开面板宽时，记住原来的范围，避免点到右端图标后面板一变窄就被当成离开。
+        if self.settings.click_to_expand {
+            self.forced_open_until=0.0;
+            if let Some(area)=self.collapsed_hover_area {self.hover_open_area=Some(area);}
+        } else {
+            self.forced_open_until=self.t+4.0;
+        }
     }
 
     fn expand_page(&mut self) {
@@ -2416,7 +2429,7 @@ impl App {
         self.island_lyric_layout=Some(galley);
     }
 
-    pub(crate) fn effective_minimal(&self)->bool {self.settings.minimal || self.browser_minimal_active}
+    pub(crate) fn effective_minimal(&self)->bool {self.settings.minimal || self.browser_minimal_active || self.yielded}
     pub(crate) fn pet_enabled(&self)->bool {self.settings.pet && !self.effective_minimal() && !self.side()}
     pub(crate) fn pet_space(&self)->f32 {if self.pet_enabled(){44.0}else{0.0}}
     fn lyric_focus_space(&self)->f32 {if self.pomo.running{crate::focus_bar::LYRIC_WIDTH+10.0}else{0.0}}
@@ -2429,8 +2442,70 @@ impl App {
     pub fn set_pet(&mut self,enabled:bool) {
         self.settings.pet=enabled;if enabled {self.settings.minimal=false;}self.settings.save();
     }
+    fn yield_button_visible(&self) -> bool {
+        self.settings.yield_button && !self.settings.minimal && !self.browser_minimal_active && !self.yielded
+    }
+
+    fn yield_island(&mut self) {
+        self.yielded = true;
+        self.open = false;
+        self.hover_since = None;
+        self.leave_since = None;
+        self.hover_open_area = None;
+        self.forced_open_until = 0.0;
+        self.music_volume_open = false;
+    }
+
+    /// 时钟和日期分割线之间留给减号的宽度。悬停展开时收起的岛不放减号。
+    fn yield_lead(&self) -> f32 {
+        if !self.yield_button_visible() || !self.settings.click_to_expand { return 0.0; }
+        const ICON: f32 = 8.0;
+        const GAP: f32 = 12.0;
+        GAP + ICON + GAP - 6.0
+    }
+
+    fn draw_collapsed_yield(&mut self, base: &Card, left: f32, clock: &str, has_date: bool, lead: f32, alpha: f32) {
+        if lead <= 0.0 { return; }
+        let x = if self.settings.show_clock {
+            left + paint::clock_width(base, clock, size::PILL_CLOCK) + 12.0
+        } else if has_date {
+            left + 12.0
+        } else {
+            return;
+        };
+        let rect = base.rect(x - 4.0, 4.0, 16.0, 22.0);
+        let response = base.ui.interact(rect, egui::Id::new("yield-to-line"), egui::Sense::click());
+        base.faded(alpha).seg((x, 15.0), (x + 8.0, 15.0), 1.8, theme::WHITE);
+        if response.clicked() { self.yield_island(); }
+    }
+
+    fn draw_open_yield(&mut self, c: &Card) {
+        if !self.open || !self.yield_button_visible() || self.reveal < 0.6 { return; }
+        let (x, y) = (360.0, 18.0);
+        let host = if self.side() { c.edge_control(x - 12.0, 5.0, 24.0, 26.0) } else { Some(c.clone()) };
+        let Some(host) = host else { return; };
+        let response = host.ui.interact(
+            host.rect(x - 12.0, y - 13.0, 24.0, 26.0),
+            egui::Id::new("yield-to-line"),
+            egui::Sense::click(),
+        ).on_hover_text(crate::tr!("临时收成极简刘海", "Temporarily shrink to minimal"));
+        let (hover, press) = host.hover_t(&response);
+        if self.glassy() {
+            let scale = self.glass_control_scale(&response, press);
+            if !self.glass_controls_ready() {
+                paint::glass_disc(&host.scaled(x, y, scale), x, y, 13.0, 0.12 + hover * 0.72);
+            }
+            host.scaled(x, y, scale).seg((x - 4.0, y), (x + 4.0, y), 1.8, theme::WHITE);
+        } else {
+            host.circle(x, y, 13.0, Color32::from_white_alpha((hover * 24.0) as u8));
+            host.scaled(x, y, 1.0 - press * 0.08).seg((x - 4.0, y), (x + 4.0, y), 1.8, theme::WHITE);
+        }
+        if response.clicked() { self.yield_island(); }
+    }
+
     pub fn set_minimal(&mut self,enabled:bool) {
-        self.settings.minimal=enabled;if enabled {self.settings.pet=false;}self.settings.save();
+        // 极简只是不显示吉祥物，不改吉祥物开关。关掉极简后，原来开着的吉祥物会回来。
+        self.settings.minimal=enabled;self.settings.save();
     }
     pub(crate) fn notification_bell(&self)->Option<f64>{
         let mail=self.mail.bell_at.filter(|at|self.module_on(MAIL_PAGE)&&self.t<at+6.0);
@@ -2472,9 +2547,9 @@ impl App {
 
     pub fn requested_horizontal_width(&self) -> f32 {
         #[cfg(feature = "sdk-js")]
-        return self.pinned_horizontal_width;
+        { return self.pinned_horizontal_width.max(self.bar_horizontal_width); }
         #[cfg(not(feature = "sdk-js"))]
-        WIN_W
+        self.bar_horizontal_width
     }
 
     /// 0 = 药丸，1 = 完整面板（展开时可略超过 1）。
@@ -2598,6 +2673,7 @@ impl App {
             self.forced_open_until=0.0;
         }
         self.browser_minimal_active=browser_minimal;
+        if !self.settings.yield_button || self.settings.minimal { self.yielded=false; }
         if !self.started {
             self.started = true;
             self.page_height.snap(self.expanded_height());
@@ -2652,19 +2728,28 @@ impl App {
             chrono::NaiveDate::parse_from_str(&env.today,"%Y-%m-%d").ok()
                 .and_then(|today|ResidentDay::new(self.settings.resident_date,today))
         };
+        let yield_lead=self.yield_lead();
         if let Some(day)=resident_day.as_ref() {
             let clock=self.settings.show_clock.then(||self.settings.clock_text(&env.clock));
-            layout.set_clock_width(day.group_width(&ctx,clock.as_deref()));
+            layout.set_clock_width(day.group_width(&ctx,clock.as_deref(),yield_lead));
         }else {
             if self.settings.clock_period!=0 {layout.widen_clock(40.0);}
             if self.settings.clock_seconds {layout.widen_clock(24.0);}
+            if self.settings.show_clock {layout.widen_clock(yield_lead);}
         }
         if let Some(extra)=self.weather_pill_extra(&ctx){ layout.widen(bar::WEATHER,extra); }
         if resident_day.is_none() && !self.settings.show_clock {layout.hide_clock();}
         let wireless=self.wireless_resident();
-        // 放不下整组时不挤压其他常驻项，整组隐藏。
+        // 放不下整组时不挤压其他常驻项，整组隐藏。减号多占的宽度改由窗口放宽来容纳。
         let wireless_w=self.wireless_bar_width();
-        if !wireless.is_empty()&&wireless_w<=self.resident_limit()-layout.width-12.0 {layout.append_bluetooth(wireless_w);}
+        let chrome=32.0+self.unread_stack_len(!self.side());
+        let content=layout.width+if wireless.is_empty(){0.0}else{wireless_w+12.0};
+        let reserve=!self.side() && self.yield_lead()>0.0;
+        if !self.side() {
+            self.bar_horizontal_width=if reserve{(content+chrome).max(WIN_W)}else{WIN_W};
+        }
+        let fit_limit=if reserve{self.resident_limit().max(self.bar_horizontal_width-chrome)}else{self.resident_limit()};
+        if !wireless.is_empty()&&wireless_w<=fit_limit-layout.width-12.0 {layout.append_bluetooth(wireless_w);}
         #[cfg(feature="sdk-js")]
         {
             let suppress = self.plugin_pins_suppressed(env);
@@ -2773,6 +2858,7 @@ impl App {
         let (offset,badge,notice)=self.bar_parts(win,self.island_rect(win,self.w.pos,self.h.pos));
         let cx=win.center().x+offset.x;
         let hit = if side {self.side_hit_rect(win,p_prev,self.page_height.pos).translate(offset)} else {orient(self.hit_rect(cx, top, p_prev))};
+        self.collapsed_hover_area = (!self.open).then(|| hit.translate(-win.center().to_vec2()));
         let page_before=self.page;
         let previous_menu=self.shelf_menu_rect.take();
         let inside = !env.fullscreen_hidden && env.cursor.is_some_and(|c| hit.contains(c) || previous_menu.is_some_and(|r|r.contains(c)));
@@ -2903,8 +2989,10 @@ impl App {
             || !env.cursor.is_some_and(|point|self.pinned_entry_rects.iter().any(|(edge,rect)|*edge==dock && rect.contains(point))));
         #[cfg(feature="sdk-js")]
         self.pinned_entry_rects.clear();
-        let hover_wants_open = (page_hover || self.open && opening_area_hovered) && !self.hover_lock
-            && (self.compact_notices() || self.notice.is_none() || self.open);
+        // 点击展开时，收起状态不接受悬停；已经展开后仍靠指针停留保持打开，离开后收起。
+        let hover_wants_open = !self.yielded && (page_hover || self.open && opening_area_hovered) && !self.hover_lock
+            && (self.compact_notices() || self.notice.is_none() || self.open)
+            && (!self.settings.click_to_expand || self.open);
         let want = plugin_notice_detail || self.hold_open || hover_wants_open || self.open && on_notice || (self.open && self.t<self.forced_open_until) || self.drag_hot || plugin_drop_hovered || volume_dragging || (self.is_editing() && self.open);
         #[cfg(feature="sdk-js")]
         let want = {
@@ -2915,6 +3003,7 @@ impl App {
             }
             want || self.open && (self.plugin_keyboard.is_some() || self.plugins.island_prompt_pending())
         };
+        let want = want && !self.yielded;
         let was_open = self.open;
         self.morph(want, inside, env.t, dt);
         #[cfg(feature="sdk-js")]
@@ -3048,6 +3137,17 @@ impl App {
         let clip = panel.intersect(win);
         let base = Card::new(ui, origin, clip);
         self.cursor_local = env.cursor.map(|p| base.to_local(p));
+        crate::quota_ui::set_bar_tooltips_suppressed(&ctx, self.settings.click_to_expand && !self.open);
+        if self.settings.click_to_expand && !self.open && !self.yielded && !env.fullscreen_hidden && self.position_drag.is_none() {
+            // 放在内容按钮之前，天气、性能这些常驻入口仍优先响应自己的点击。
+            let response = ui.interact(panel, egui::Id::new("island-click-expand"), egui::Sense::click());
+            if response.clicked() {
+                if can_keep_hover {
+                    self.hover_open_area = Some(hit.translate(-win.center().to_vec2()));
+                }
+                self.expand_page();
+            }
+        }
 
         let mut top_bar_notice=None;
         let banner=!self.compact_notices()&&self.notice.is_some()&&!self.open;
@@ -3169,6 +3269,11 @@ impl App {
 
         if !plugin_notice_detail && self.task_dialog.is_some() && reveal>0.9 {self.task_editor_inputs(ui,origin,&mut cmds);}
         if !plugin_notice_detail && self.calendar.draft.is_some() && reveal>0.9 {self.calendar_editor_inputs(ui,origin,&mut cmds);}
+        // 放在页面内容之后，点细线只恢复，不会被点击展开的整块热区抢走。
+        if self.yielded && !env.fullscreen_hidden {
+            let response = ui.interact(panel, egui::Id::new("yield-restore"), egui::Sense::click());
+            if response.clicked() { self.yielded = false; }
+        }
 
         // ---------- 输出 ----------
         let rel = |r: Rect| r.translate(-win.min.to_vec2());
@@ -3357,7 +3462,7 @@ impl App {
             hit: rel(next_hit),
             page_scroll_area:self.page_scroll_area.or(canvas_scroll).map(rel),
             watch_outside_hover:opening_area_hovered && !inside,
-            click_through: minimal_strip && !self.open && self.position_drag.is_none(),
+            click_through: minimal_strip && !self.open && self.position_drag.is_none() && !self.settings.click_to_expand && !self.yielded,
             notice_hit:notice_shape.into_iter().chain(notice_details).chain(messenger_rect).chain(self.shelf_menu_rect).reduce(|a,b|a.union(b)).map(rel),
             top_bar_notice:top_bar_notice.into_iter().chain(notice_details.map(|r|r.intersect(ui.max_rect()))).filter(|r|r.is_positive()).reduce(|a,b|a.union(b)).map(rel),
             file_drop_zone,
@@ -4317,16 +4422,30 @@ impl App {
             let x=lerp(local_cx+layout.x[bar::MUSIC].unwrap_or(0.0),367.0-self.right_header_shift(),m);
             let y=lerp(15.0,18.0,m);
             paint::playback_bars(base,x,y,self.t,self.media.playing,theme::WHITE);
-            if self.open && reveal>0.6 && base.hit(x-13.0,y-14.0,26.0,28.0,"header-music")
-                .on_hover_text(crate::tr!("返回音乐播放页", "Back to Music"))
-                .on_hover_cursor(egui::CursorIcon::PointingHand).clicked(){self.show_page(0);}
+            let mut button=base.hit(x-13.0,y-14.0,26.0,28.0,"header-music");
+            if self.open && reveal>0.6 {
+                button=button.on_hover_text(crate::tr!("返回音乐播放页", "Back to Music"));
+            }
+            if button.clicked(){self.show_page(MUSIC_PAGE);}
         }
         let compact_alpha=1.0-smoothstep(0.0,0.22,p);
         let date_alpha=compact_alpha*clock_clearance;
         if date_alpha>0.004 {
             if let Some(day)=resident_day {
-                day.draw_after_clock(&base.faded(date_alpha),pcx,self.settings.show_clock.then_some(clock.as_str()));
+                let clock_text=self.settings.show_clock.then_some(clock.as_str());
+                let lead=self.yield_lead();
+                day.draw_after_clock(&base.faded(date_alpha),pcx,clock_text,lead);
+                if date_alpha>0.85 && !self.open {
+                    let (x,width)=day.date_span(base,pcx,clock_text,lead);
+                    if base.hit(x,2.0,width,26.0,"resident-date").clicked() {
+                        self.show_page(CALENDAR_PAGE);
+                    }
+                }
             }
+        }
+        if !self.open && compact_alpha>0.45 {
+            let lead=self.yield_lead();
+            self.draw_collapsed_yield(base,pcx,&clock,resident_day.is_some(),lead,compact_alpha);
         }
         if !self.compact_notices()&&p<0.1 {
             if let (Some(at),Some(x))=(self.notification_bell(),layout.x[bar::BELL]){
@@ -4434,12 +4553,17 @@ impl App {
         self.hold_open || self.page==SHELF_PAGE && self.calendar.draft.is_none() && self.task_dialog.is_none()
     }
 
+    fn yield_header_shift(&self)->f32 {
+        if self.yield_button_visible() && self.open {36.0}else{0.0}
+    }
+
     pub(crate) fn right_header_shift(&self)->f32 {
+        let yield_shift=self.yield_header_shift();
         if cfg!(windows) && self.settings.show_tray_shortcut {
             // 托盘固定在图钉左侧，播放时把声波留在托盘左侧。
-            return if self.media.is_music() {56.0} else {28.0};
+            return (if self.media.is_music() {56.0} else {28.0})+yield_shift;
         }
-        if self.media.is_music() {28.0*smoothstep(0.0,0.65,self.hold_slot)}else{0.0}
+        (if self.media.is_music() {28.0*smoothstep(0.0,0.65,self.hold_slot)}else{0.0})+yield_shift
     }
 
     #[cfg(windows)]
@@ -4452,7 +4576,7 @@ impl App {
         let button=if busy {button.ghost().faded(0.55)} else {button};
         let label=crate::tr!("显示隐藏的图标", "Show hidden icons");
         let response=button.hit(326.0,4.0,26.0,28.0,"system-tray")
-            .on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand);
+            .on_hover_text(label);
         response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,button.live,label));
         let (hover,press)=button.hover_t(&response);
         button.circle(339.0,18.0,12.0,Color32::from_white_alpha((hover*28.0+press*20.0) as u8));
@@ -4465,13 +4589,13 @@ impl App {
         // 声波先让出位置，再显示图钉；收回时按相反顺序。
         let alpha=smoothstep(if self.media.is_music(){0.65}else{0.0},1.0,self.hold_slot);
         if alpha<=0.001 {return;}
-        let Some(button)=c.edge_control(354.0,5.0,25.0,26.0) else{return;};
+        let nudge=self.yield_header_shift();
+        let Some(button)=c.edge_control(354.0-nudge,5.0,25.0,26.0) else{return;};
         let visible=self.shows_hold_open();
         let button=button.faded(alpha);
         let button=if visible && alpha>0.8 {button}else{button.ghost()};
-        let response=button.hit(354.0,5.0,25.0,26.0,"hold-open")
-            .on_hover_text(if self.hold_open {crate::tr!("取消保持展开", "Unpin open")}else{crate::tr!("保持展开", "Keep open")})
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let response=button.hit(354.0-nudge,5.0,25.0,26.0,"hold-open")
+            .on_hover_text(if self.hold_open {crate::tr!("取消保持展开", "Unpin open")}else{crate::tr!("保持展开", "Keep open")});
         if response.clicked() {
             self.hold_open=!self.hold_open;
             self.hover_lock=false;
@@ -4482,8 +4606,8 @@ impl App {
         let active=button.ui.ctx().animate_bool_with_time(egui::Id::new("hold-open-active"),self.hold_open,0.12);
         let bg=paint::mix(Color32::from_white_alpha((hover*30.0) as u8),Color32::from_rgb(35,77,65),active);
         let fg=paint::mix(paint::mix(theme::GRAY,theme::WHITE,hover),Color32::from_rgb(181,244,220),active);
-        button.circle(367.0,18.0,10.5,bg);
-        paint::hold_pin(&button.scaled(367.0,18.0,1.0-press*0.1),367.0,18.0,active,fg);
+        button.circle(367.0-nudge,18.0,10.5,bg);
+        paint::hold_pin(&button.scaled(367.0-nudge,18.0,1.0-press*0.1),367.0-nudge,18.0,active,fg);
     }
 
     fn panel_body(&mut self, c: &Card, env: &Env, cmds: &mut Vec<Cmd>) -> bool {
@@ -4509,6 +4633,7 @@ impl App {
             }
             if settings.clicked(){self.open_page_settings(self.page);}
         }
+        self.draw_open_yield(c);
         if self.subpage==Some(self.page) {
             c.text(15.0,25.0,"‹",19.0,W::Bold,theme::WHITE,H::Left);
             // 健康提醒设置沿用主页的标题 + 喝水/久坐切换，切到哪边就设置哪边。
@@ -4563,8 +4688,7 @@ impl App {
         let active = self.plugin_keyboard.as_ref().is_some_and(|session| session.plugin == *id);
         let label = if active { "退出按键" } else { "键盘切页" };
         let response = button.hit(302.0, 5.0, 46.0, 25.0, "plugin-keyboard")
-            .on_hover_text(if active { "按 Esc 或点击退出".into() } else { format!("启用后可按 {} 切页", keys.join("、")) })
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
+            .on_hover_text(if active { "按 Esc 或点击退出".into() } else { format!("启用后可按 {} 切页", keys.join("、")) });
         if active || response.hovered() {
             button.fill(302.0, 6.0, 46.0, 23.0, 5.0, Color32::from_white_alpha(27));
         }
@@ -4643,7 +4767,8 @@ impl App {
             1 => (crate::tr!("番茄", "Pomodoro"), crate::tr!("专注", ""), theme::RED_TOP),
             // 健康页的标题由页面自己画（「健康提醒」+ 喝水/久坐分段切换）。
             2 => return,
-            // 置物架的标题就是「置物架 | 剪贴板」分栏，由页面自己画。
+            // 剪贴板关闭后不再画分栏，改用和其他页面一样的左上角标题。
+            3 if !self.settings.clipboard_history => (crate::tr!("置物", "File "), crate::tr!("架", "Shelf"), Color32::from_rgb(91, 110, 225)),
             3 => return,
             4 => (crate::tr!("待办", "Tasks"), crate::tr!("清单", ""), theme::GREEN),
             5 => (crate::tr!("邮箱", "Mail"), "", theme::CYAN),
@@ -4723,8 +4848,7 @@ impl App {
             for &page in pages {
                 let center = x + shortcut_slot / 2.0;
                 let button = row.hit(x, dot_y - 11.0, shortcut_slot, 22.0, ("page-shortcut", page))
-                    .on_hover_text(self.navigation_page_name(page))
-                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    .on_hover_text(self.navigation_page_name(page));
                 let (hover, press) = row.hover_t(&button);
                 let (ink, bg) = if page == self.page {
                     let accent = self.active_page_shortcut_colors()

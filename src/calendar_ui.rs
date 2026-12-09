@@ -105,15 +105,16 @@ pub(crate) fn has_ended(event:&mail::Meeting,now:i64)->bool {
     end.unwrap_or(event.start.saturating_add(60))<=now
 }
 
-fn draw_calendar_annotation(c:&Card,lunar:&crate::lunar_calendar::LunarDate) {
+fn draw_calendar_annotation(c:&Card,lunar:&crate::lunar_calendar::LunarDate,x:f32,y:f32) {
     let label=crate::tr!("农历{label}", "Lunar {label}"; label=lunar.label);
-    c.centered_text(34.0,75.0,&label,8.5,W::Regular,Color32::from_rgb(168,168,178),H::Left);
+    c.centered_text(x,y,&label,8.5,W::Regular,Color32::from_rgb(168,168,178),H::Left);
     if let Some(term)=lunar.solar_term {
-        let x=39.0+c.text_w(&label,8.5,W::Regular);
-        let font_size=7.6*((140.0-x).max(8.0)/c.text_w(term,7.6,W::Semibold)).min(1.0);
+        let term_x=x+5.0+c.text_w(&label,8.5,W::Regular);
+        let room=if x<50.0 {140.0} else {360.0};
+        let font_size=7.6*((room-term_x).max(8.0)/c.text_w(term,7.6,W::Semibold)).min(1.0);
         let width=c.text_w(term,font_size,W::Semibold)+10.0;
-        c.fill(x,69.5,width,11.0,5.5,Color32::from_rgb(27,45,63));
-        c.centered_text(x+width/2.0,75.0,term,font_size,W::Semibold,theme::WHITE,H::Center);
+        c.fill(term_x,y-5.5,width,11.0,5.5,Color32::from_rgb(27,45,63));
+        c.centered_text(term_x+width/2.0,y,term,font_size,W::Semibold,theme::WHITE,H::Center);
     }
 }
 
@@ -363,11 +364,65 @@ impl App {
         self.select_calendar_month(month);
     }
 
-    fn draw_calendar_sync(&mut self, c: &Card, muted: Color32) {
+    fn draw_calendar_sync(&mut self, c: &Card, muted: Color32, y: f32) {
         let status=if self.calendar.view.loading{crate::tr!("同步中", "Syncing").to_string()}else if !self.calendar.view.error.is_empty(){crate::tr!("重试同步", "Retry sync").to_string()}else if !self.calendar.view.warning.is_empty(){crate::tr!("部分同步", "Partial sync").to_string()}else {let at=self.calendar.feeds.iter().map(|feed|feed.last_sync.as_str()).max().unwrap_or(&self.calendar.last_sync);if at.is_empty(){"".into()}else{crate::tr!("{time} 更新", "Updated {time}"; time=at.split_whitespace().last().unwrap_or(""))}};
-        c.text(376.0,44.0,&status,7.4,W::Regular,muted,H::Right);
+        c.text(376.0,y,&status,7.4,W::Regular,muted,H::Right);
         let sync_hint=if !self.calendar.view.error.is_empty(){self.calendar.view.error.as_str()}else if !self.calendar.view.warning.is_empty(){self.calendar.view.warning.as_str()}else{crate::tr!("同步这个月份", "Sync this month")};
-        if !self.calendar_configs().is_empty() && !self.calendar.view.loading && c.hit(326.0,33.0,52.0,15.0,"calendar-sync").on_hover_text(sync_hint).clicked(){self.request_calendar_month(true);}
+        if !self.calendar_configs().is_empty() && !self.calendar.view.loading && c.hit(326.0,y-11.0,52.0,15.0,"calendar-sync").on_hover_text(sync_hint).clicked(){self.request_calendar_month(true);}
+    }
+
+    /// 只显示月历时，把原来左侧的日期、月份和日期格子铺满整个展开窗口。
+    fn draw_calendar_month_full(&mut self, c: &Card, today: NaiveDate, accent: Color32, muted: Color32) {
+        let day=self.calendar.view.day;
+        let weekday=if crate::locale::is_english() { short_weekday(day) } else {
+            ["星期一","星期二","星期三","星期四","星期五","星期六","星期日"][day.weekday().num_days_from_monday() as usize]
+        };
+        let date_y=46.0;
+        let date_width=c.text(28.0,date_y,&day.format(crate::tr!("%-m月%-d日", "%b %-d")).to_string(),16.0,W::Semibold,theme::WHITE,H::Left);
+        c.text(34.0+date_width,date_y,weekday,11.0,W::Regular,accent,H::Left);
+        if let Some(lunar)=crate::lunar_calendar::for_date(day) {
+            draw_calendar_annotation(c,&lunar,28.0,66.0);
+        }
+        let month=self.calendar.view.month;
+        let month_y=46.0;
+        c.centered_text(292.0,month_y,"‹",16.0,W::Regular,muted,H::Center);
+        c.centered_text(340.0,month_y,&month.format(crate::tr!("%Y年%-m月", "%b %Y")).to_string(),12.0,W::Regular,theme::GRAY,H::Center);
+        c.centered_text(388.0,month_y,"›",16.0,W::Regular,muted,H::Center);
+        for (x,next) in [(280.0,false),(376.0,true)] {
+            if c.hit(x,month_y-10.0,24.0,20.0,("calendar-month",next)).clicked(){
+                let date=if next{month.checked_add_months(chrono::Months::new(1))}else{month.checked_sub_months(chrono::Months::new(1))};
+                if let Some(date)=date{self.select_calendar_day(date);}
+            }
+        }
+        let left=24.0;
+        let column_width=(392.0-left)/7.0;
+        let column_x=|i:usize| left+column_width*(i as f32+0.5);
+        let weekday_y=90.0;
+        let grid_y=112.0;
+        let row_h=17.6;
+        let week_labels=if crate::locale::is_english() {["M","T","W","T","F","S","S"]} else {["一","二","三","四","五","六","日"]};
+        for (i,label) in week_labels.iter().enumerate(){c.centered_text(column_x(i),weekday_y,label,11.0,W::Regular,muted,H::Center);}
+        let grid=calendar::month_grid(self.calendar.view.month);
+        let mut dots=HashMap::<NaiveDate,Vec<Source<'_>>>::new();
+        for (event,source) in self.calendar_sources(self.calendar.view.month) {
+            let Some((start,last))=event_days(event) else{continue;};
+            if last<grid[0] || start>grid[41]{continue;}
+            for date in grid.iter().filter(|date|start<=**date && **date<=last) {
+                dots.entry(*date).or_default().push(source);
+            }
+        }
+        let dots:std::collections::HashMap<_,_>=dots.into_iter().map(|(date,sources)|(date,marker_colors(&sources))).collect();
+        for (i,date) in grid.iter().enumerate() {
+            let x=column_x(i%7);let y=grid_y+(i/7) as f32*row_h;
+            let selected=*date==self.calendar.view.day;
+            let hit=c.hit(x-column_width/2.0,y-row_h/2.0,column_width,row_h,("calendar-day",date));
+            if selected || hit.hovered(){c.circle(x,y-0.6,8.0,if selected{accent}else{Color32::from_gray(36)});}
+            if *date==today && !selected{c.ring(x,y-0.6,8.0,1.0,accent);}
+            let color=if selected{theme::WHITE}else if date.month()!=self.calendar.view.month.month(){Color32::from_gray(82)}else{Color32::from_gray(219)};
+            c.centered_text(x,y,&date.day().to_string(),13.0,W::Regular,color,H::Center);
+            if let Some(colors)=dots.get(date){for (i,color) in colors.iter().enumerate(){c.circle(x+(i as f32-(colors.len()-1) as f32/2.0)*3.2,y+9.2,1.1,*color);}}
+            if hit.on_hover_text(date.format(crate::tr!("%Y年%m月%d日", "%b %-d, %Y")).to_string()).clicked(){self.select_calendar_day(*date);}
+        }
     }
 
     pub(crate) fn page_calendar(&mut self,c:&Card,header:&Card,env:&Env) {
@@ -383,11 +438,20 @@ impl App {
             if self.calendar.agenda {self.show_calendar_agenda(current_month);}
             else {self.select_calendar_day(today);}
         }
-        let (add,b)=paint::material_capsule(header,101.0,9.0,46.0,18.0,"calendar-add-local",theme::BTN,theme::BTN_HOVER,
-            self.glassy().then_some((self.glass_controls_ready(),0.16,0.42)),
-            #[cfg(all(windows, feature = "sdk-material"))] ControlRole::CalAdd);
-        b.centered_text(124.0,18.0,crate::tr!("＋ 新增", "+ Add"),9.0,W::Regular,theme::WHITE,H::Center);
-        if add.clicked(){self.open_calendar_editor(None);return;}
+        if self.settings.calendar_show_events {
+            let (add,b)=paint::material_capsule(header,101.0,9.0,46.0,18.0,"calendar-add-local",theme::BTN,theme::BTN_HOVER,
+                self.glassy().then_some((self.glass_controls_ready(),0.16,0.42)),
+                #[cfg(all(windows, feature = "sdk-material"))] ControlRole::CalAdd);
+            b.centered_text(124.0,18.0,crate::tr!("＋ 新增", "+ Add"),9.0,W::Regular,theme::WHITE,H::Center);
+            if add.clicked(){self.open_calendar_editor(None);return;}
+        }
+
+        if !self.settings.calendar_show_events {
+            self.calendar.agenda=false;
+            self.draw_calendar_sync(c,muted,66.0);
+            self.draw_calendar_month_full(c,today,accent,muted);
+            return;
+        }
 
         c.fill(34.0,33.0,92.0,18.0,9.0,theme::CARD);
         for (agenda,label,x) in [(false,crate::tr!("日历", "Calendar"),36.0),(true,crate::tr!("列表", "List"),80.0)] {
@@ -405,7 +469,7 @@ impl App {
                 }
             }
         }
-        self.draw_calendar_sync(c,muted);
+        self.draw_calendar_sync(c,muted,44.0);
         if self.calendar.agenda {
             if c.live && self.calendar.view.month<current_month {self.show_calendar_agenda(current_month);}
             self.draw_calendar_agenda(c,today,now,accent,muted);
@@ -420,7 +484,7 @@ impl App {
         let date_width=c.text(34.0,65.0,&day.format(crate::tr!("%-m月%-d日", "%b %-d")).to_string(),13.0,W::Semibold,theme::WHITE,H::Left);
         c.text(40.0+date_width,65.0,weekday,8.0,W::Regular,accent,H::Left);
         if let Some(lunar)=crate::lunar_calendar::for_date(day) {
-            draw_calendar_annotation(c,&lunar);
+            draw_calendar_annotation(c,&lunar,34.0,75.0);
         }
         let month_y=89.0;
         let weekday_y=103.0;

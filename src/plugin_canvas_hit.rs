@@ -284,9 +284,6 @@ impl InputState {
                     tip = Some(HoverOverlay::Details { lines: hover.details.clone(), anchor: region.bounds });
                 }
             }
-            if response.hovered() && under_pointer(&region) {
-                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
             let keyboard_selection = details.is_some() && response.has_focus()
                 && !response.clicked_by(egui::PointerButton::Primary);
             if response.clicked() && (keyboard_selection || pointer.is_none() || under_pointer(&region)) {
