@@ -2,14 +2,14 @@
 use eframe::egui;
 use std::{io::{Read, Write}, path::PathBuf, sync::{mpsc::{self, Receiver}, Arc, Mutex, atomic::{AtomicBool, Ordering}}, time::{Duration, Instant}};
 
-const REPOSITORY: &str = "https://github.com/Renly1994/xiaotang-daozai";
+const REPOSITORY: &str = "https://github.com/C-J-Hong/daozai";
+#[cfg_attr(not(test), allow(dead_code))]
 const GITEE_REPO: &str = "https://gitee.com/xiaotangtoken/xiaotang-daozai";
+#[cfg_attr(not(test), allow(dead_code))]
 const GITEE_MANIFEST: &str = "https://gitee.com/xiaotangtoken/xiaotang-daozai/raw/main/updates/latest.json";
-const GITEE_RELEASES: &str = "https://gitee.com/xiaotangtoken/xiaotang-daozai/releases";
 const MAX_METADATA: usize = 256 * 1024;
-const API: &str = "https://api.github.com/repos/Renly1994/xiaotang-daozai/releases/latest";
-const RELEASES: &str = "https://github.com/Renly1994/xiaotang-daozai/releases/latest";
-const BACKUP_DOWNLOAD: &str = "https://pan.quark.cn/s/0a39b4e1f332";
+const API: &str = "https://api.github.com/repos/C-J-Hong/daozai/releases/latest";
+const RELEASES: &str = "https://github.com/C-J-Hong/daozai/releases/latest";
 const STARTUP_WINDOW: Duration = Duration::from_secs(10);
 const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 3600);
 const RETRY_INTERVAL: Duration = Duration::from_secs(3600);
@@ -22,7 +22,7 @@ const INSTALL_PREPARE_TIMEOUT: Duration = Duration::from_secs(60);
 struct Release { version: String, notes: String, page: String, package: Option<Package> }
 #[derive(Clone, Debug)]
 pub(crate) struct Package { pub(crate) url: String, pub(crate) size: u64, pub(crate) hash: String }
-enum Event { Checked(Result<Option<Release>, String>), Progress(f32), MirrorDownload, Ready(DownloadedUpdate), Installed, Failed(String) }
+enum Event { Checked(Result<Option<Release>, String>), Progress(f32), Ready(DownloadedUpdate), Installed, Failed(String) }
 
 struct DownloadedUpdate(PathBuf);
 
@@ -221,10 +221,6 @@ impl State {
                     self.result = Some(result);
                 }
                 Event::Progress(value) => self.progress = value,
-                Event::MirrorDownload => {
-                    self.progress = 0.0;
-                    self.message = crate::tr!("正在通过 Gitee 镜像下载…", "Downloading from the Gitee mirror…").into();
-                }
                 Event::Failed(message) => {
                     if self.background_download {
                         let canceled = self.cancel.as_ref().is_some_and(|cancel| cancel.load(Ordering::Relaxed));
@@ -285,7 +281,6 @@ impl State {
             Some(Err(message)) => {
                 ui.label(message);
                 ui.hyperlink_to("GitHub", RELEASES);
-                ui.hyperlink_to("Gitee", GITEE_RELEASES);
             }
             None if self.rx.is_some() => { ui.label(crate::tr!("正在检查…", "Checking…")); }
             _ => {}
@@ -421,12 +416,6 @@ impl State {
                         }
                         ui.add_space(2.0);
                         ui.horizontal(|ui| {
-                            ui.hyperlink_to(egui::RichText::new(crate::tr!("网盘下载", "Backup drive")).size(11.5).color(theme::BLUE),BACKUP_DOWNLOAD);
-                            if release.package.as_ref().is_none_or(|p| !p.url.starts_with(GITEE_REPO)) {
-                                ui.label(egui::RichText::new("·").color(theme::DIM));
-                                ui.hyperlink_to(egui::RichText::new("Gitee").size(11.5).color(theme::BLUE), GITEE_RELEASES);
-                            }
-                            ui.label(egui::RichText::new("·").color(theme::DIM));
                             ui.hyperlink_to(egui::RichText::new(crate::tr!("浏览器下载", "Download in browser")).size(11.5).color(theme::GRAY),&release.page);
                             ui.label(egui::RichText::new("·").color(theme::DIM));
                             ui.hyperlink_to(egui::RichText::new(crate::tr!("查看发布说明", "Release notes")).size(11.5).color(theme::GRAY),&release.page);
@@ -530,9 +519,10 @@ fn check_error(error: ureq::Error) -> String {
 }
 
 fn check() -> Result<Option<Release>, String> {
-    check_sources(check_github, check_gitee)
+    check_github()
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn check_sources(
     github: impl FnOnce() -> Result<Option<Release>, String>,
     gitee: impl FnOnce() -> Result<Option<Release>, String>,
@@ -569,16 +559,19 @@ fn package_name(tag: &str) -> String {
     format!("Daozai-v{}-windows-x64.zip", tag.trim_start_matches('v'))
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn gitee_zip(tag: &str) -> String {
     format!("{GITEE_REPO}/releases/download/{tag}/{}", package_name(tag))
 }
 
+#[allow(dead_code)]
 fn check_gitee() -> Result<Option<Release>, String> {
     let agent = update_agent_builder(None, Duration::from_secs(4))?.timeout(Duration::from_secs(4)).redirects(0).build();
     let response = gitee_get(&agent, GITEE_MANIFEST, None, &AtomicBool::new(false)).map_err(|e| e.message)?;
     mirror_release(&metadata(response)?, env!("CARGO_PKG_VERSION"))
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn mirror_release(value: &serde_json::Value, current: &str) -> Result<Option<Release>, String> {
     let invalid = || crate::tr!("Gitee 更新信息格式异常", "Invalid Gitee update data").to_owned();
     if value["schema"].as_u64() != Some(1) { return Err(invalid()); }
@@ -602,11 +595,13 @@ fn https_host(url: &url::Url, host: &str) -> bool {
         && url.username().is_empty() && url.password().is_none() && url.fragment().is_none()
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn numbered_path(path: &str, prefix: &str, suffix: &str) -> bool {
     path.strip_prefix(prefix).and_then(|s| s.strip_suffix(suffix))
         .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn mirror_redirect(first: &url::Url, from: &url::Url, next: &str, name: Option<&str>) -> Option<url::Url> {
     let target = from.join(next).ok()?;
     let allowed = match name {
@@ -629,6 +624,7 @@ fn mirror_redirect(first: &url::Url, from: &url::Url, next: &str, name: Option<&
     allowed.then_some(target)
 }
 
+#[allow(dead_code)]
 fn gitee_get(agent: &ureq::Agent, initial: &str, name: Option<&str>, cancel: &AtomicBool) -> Result<ureq::Response, DownloadError> {
     let failed = || DownloadError::source(crate::tr!("无法连接 Gitee 镜像", "Could not reach the Gitee mirror"));
     let first = url::Url::parse(initial).map_err(|_| failed())?;
@@ -710,29 +706,15 @@ fn download(release: &Release, tx: &mpsc::Sender<Event>, cancel: &AtomicBool) ->
     let work = root.join(format!("{}-{now}", std::process::id()));
     std::fs::create_dir_all(&work).map_err(|_| crate::tr!("无法创建更新缓存", "Could not create the update cache"))?;
     let result = (|| {
-        let name = package_name(&release.version);
-        let mirror = gitee_zip(&release.version);
-        let is_mirror = package.url == mirror;
         let progress = |value| { let _ = tx.send(Event::Progress(value)); };
-        let get_mirror = || {
-            let agent = update_agent_builder(None, Duration::from_secs(15)).map_err(DownloadError::source)?.redirects(0).build();
-            gitee_get(&agent, &mirror, Some(&name), cancel)
-        };
-        let write_attempt = |response: ureq::Response| {
-            let mut output = std::fs::File::create(work.join("update.zip")).map_err(|_| DownloadError::local(
-                crate::tr!("无法保存更新包，请检查磁盘空间", "Could not save the update. Check available disk space.")))?;
-            transfer_checked(&mut response.into_reader(), &mut output, package, cancel, progress)
-        };
-        let use_mirror = || { let _ = tx.send(Event::MirrorDownload); get_mirror().and_then(write_attempt) };
-        let get_primary = || {
-            let response = http_agent_builder().map_err(DownloadError::source)?.build()
-                .get(&package.url).call().map_err(|_| DownloadError::source(crate::tr!("无法连接 GitHub 下载服务器", "Could not reach the GitHub download server")))?;
-            let final_url = url::Url::parse(response.get_url()).map_err(|_| DownloadError::untrusted())?;
-            if !["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"]
-                .iter().any(|host| https_host(&final_url, host)) { return Err(DownloadError::untrusted()); }
-            write_attempt(response)
-        };
-        download_sources(is_mirror, cancel, get_primary, use_mirror).map_err(|e| e.message)?;
+        let response = http_agent_builder().map_err(|error| DownloadError::source(error).message)?.build()
+            .get(&package.url).call().map_err(|_| DownloadError::source(crate::tr!("无法连接 GitHub 下载服务器", "Could not reach the GitHub download server")).message)?;
+        let final_url = url::Url::parse(response.get_url()).map_err(|_| DownloadError::untrusted().message)?;
+        if !["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"]
+            .iter().any(|host| https_host(&final_url, host)) { return Err(DownloadError::untrusted().message); }
+        let mut output = std::fs::File::create(work.join("update.zip")).map_err(|_| DownloadError::local(
+            crate::tr!("无法保存更新包，请检查磁盘空间", "Could not save the update. Check available disk space.")).message)?;
+        transfer_checked(&mut response.into_reader(), &mut output, package, cancel, progress).map_err(|e| e.message)?;
         std::fs::write(work.join("apply.ps1"), concat!("\u{feff}", include_str!("../installer/update.ps1"))).map_err(|_| crate::tr!("无法准备更新程序", "Could not prepare the updater"))?;
         std::fs::write(work.join("version.txt"), release.version.trim_start_matches('v')).map_err(|_| crate::tr!("无法保存更新信息", "Could not save update information"))?;
         std::fs::write(work.join("hash.txt"), &package.hash).map_err(|_| crate::tr!("无法保存校验信息", "Could not save the update checksum"))?;
@@ -755,6 +737,7 @@ impl DownloadError {
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn download_sources<T>(
     mirror_only: bool, cancel: &AtomicBool,
     github: impl FnOnce() -> Result<T, DownloadError>,
@@ -771,8 +754,8 @@ fn download_sources<T>(
     }
     gitee().map_err(|e| if e.can_retry {
         DownloadError::source(crate::tr!(
-            "更新包下载或校验失败，请重试，或通过发布页和网盘手动下载。",
-            "The download failed or could not be verified. Retry or use a releases page or the backup download."
+            "更新包下载或校验失败，请重试，或通过发布页手动下载。",
+            "The download failed or could not be verified. Retry or download it from the releases page."
         ))
     } else { e })
 }
@@ -787,7 +770,7 @@ fn transfer_checked(input: &mut impl Read, output: &mut impl Write, package: &Pa
     loop {
         if cancel.load(Ordering::Relaxed) { return Err(DownloadError::canceled()); }
         let length = input.read(&mut buffer).map_err(|_| DownloadError::source(
-            crate::tr!("下载中断或等待超时，请重试或使用网盘下载", "Download interrupted or timed out. Try again or use the mirror.")))?;
+            crate::tr!("下载中断或等待超时，请重试或从发布页下载", "Download interrupted or timed out. Try again or download it from the releases page.")))?;
         if length == 0 { break; }
         total += length as u64;
         if total > package.size { return Err(DownloadError::source(crate::tr!("更新包大小不符，请重新下载", "Unexpected download size. Download again."))); }

@@ -1,4 +1,5 @@
-//! 关于页感谢墙的后台刷新与离线快照。
+//! 感谢墙名单的后台刷新与离线快照。关于页已不再展示。
+#![cfg_attr(not(test), allow(dead_code))]
 
 use eframe::egui;
 use image::{codecs::webp::WebPDecoder, ImageDecoder};
