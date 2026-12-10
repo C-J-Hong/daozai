@@ -6847,6 +6847,32 @@ fn temporary_minimal_keeps_wireless_devices_when_the_bar_is_full() {
 }
 
 #[test]
+fn yield_button_shows_on_the_island_lyric_bar_and_collapses_it() {
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.app.settings.yield_button=true;
+    h.app.settings.click_to_expand=true;
+    h.app.settings.island_lyrics=true;
+    h.media=crate::smtc::NowPlaying{title:"示例歌曲".into(),artist:"示例歌手".into(),position:7.0,duration:120.0,playing:true,artwork:Some(std::sync::Arc::new(egui::ColorImage::new([8,8],egui::Color32::BLUE))),..Default::default()};
+    h.app.set_lyrics("示例歌曲","示例歌手",120.0,crate::lyrics::parse_lrc("[00:05]当前歌词"));
+    for _ in 0..90 { h.frame(vec![]); }
+    assert!(h.app.island_lyrics_active() && !h.app.open, "播放中应显示歌词条");
+    assert!(h.hit.height()>20.0, "歌词条是常驻条形态");
+    let minus=h.ctx.read_response(egui::Id::new("yield-to-line")).expect("歌词条最左侧应显示临时收起减号");
+    assert!(minus.rect.center().x<h.region.center().x-100.0, "减号应贴着歌词条最左边");
+    let cover=h.app.music_artwork.as_ref().unwrap().1.id();
+    let art=h.shapes.iter().find_map(|s|match &s.shape{egui::Shape::Rect(r)if r.brush.as_ref().is_some_and(|b|b.fill_texture_id==cover)=>Some(r.rect),_=>None}).expect("播放中应绘制封面");
+    assert!(art.left()>minus.rect.right() && art.left()-minus.rect.right()<40.0, "减号和封面之间留出固定间距");
+    h.click(minus.rect.center());
+    for _ in 0..40 { h.frame(vec![]); }
+    assert!(h.app.effective_minimal() && !h.app.settings.minimal && !h.app.open, "播放中收起也不能打开极简刘海开关");
+    assert!(h.hit.height()<12.0, "临时极简刘海优先于岛上歌词，应收成细线");
+    h.click(h.hit.center());
+    for _ in 0..30 { h.frame(vec![]); }
+    assert!(!h.app.effective_minimal() && !h.app.settings.minimal && h.hit.height()>20.0, "点细线恢复歌词条");
+}
+
+#[test]
 fn calendar_month_navigation_and_today_select_the_right_day() {
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
     h.app.open_calendar(None);

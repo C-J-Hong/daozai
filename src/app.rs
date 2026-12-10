@@ -2321,10 +2321,11 @@ impl App {
         else {crate::smtc::POLL_BACKGROUND}
     }
 
-    fn island_lyrics_active(&self)->bool {
+    pub(crate) fn island_lyrics_active(&self)->bool {
         if self.side() {return false;}
+        // 临时极简刘海优先：点减号收成细线时歌词条让位，点细线恢复后歌词接着显示。
         self.settings.island_lyrics && self.settings.visible_pages[0] && self.media.is_music() && self.media.playing
-            && !self.browser_minimal_active
+            && !self.browser_minimal_active && !self.yielded
     }
     pub(crate) fn compact_notices(&self)->bool {
         #[cfg(windows)]
@@ -2431,7 +2432,7 @@ impl App {
     pub(crate) fn pet_enabled(&self)->bool {self.settings.pet && !self.effective_minimal() && !self.side()}
     pub(crate) fn pet_space(&self)->f32 {if self.pet_enabled(){44.0}else{0.0}}
     fn lyric_focus_space(&self)->f32 {if self.pomo.running{crate::focus_bar::LYRIC_WIDTH+10.0}else{0.0}}
-    fn lyric_bar_width(&self)->f32 {LYRIC_BAR_W+if self.pet_enabled(){48.0}else{0.0}+self.lyric_focus_space()}
+    fn lyric_bar_width(&self)->f32 {LYRIC_BAR_W+if self.pet_enabled(){48.0}else{0.0}+self.lyric_focus_space()+self.yield_lead()}
     fn notice_size(&self,a:&Alert)->(f32,f32) {
         if matches!(a.source, crate::extras::AlertSource::MailCode(..)) { return (270.0,60.0); }
         let (width,height)=if a.meeting.is_some(){(360.0,136.0)}else if a.source==crate::extras::AlertSource::Internal && a.title=="蓝牙设备"{(HUD_W,48.0)}else if a.is_hud(){(HUD_W,38.0)}else{(334.0,44.0)};
@@ -2454,7 +2455,7 @@ impl App {
         self.music_volume_open = false;
     }
 
-    /// 时钟和日期分割线之间留给减号的宽度。悬停展开时收起的岛不放减号。
+    /// 时钟和日期分割线之间、歌词条最左侧留给减号的宽度。悬停展开时收起的岛不放减号。
     fn yield_lead(&self) -> f32 {
         if !self.yield_button_visible() || !self.settings.click_to_expand { return 0.0; }
         const ICON: f32 = 8.0;
@@ -2792,7 +2793,7 @@ impl App {
         }
         if self.pet_enabled() {
             if let Some(a)=self.notice.as_ref().filter(|_|!self.compact_notices()&&!self.open){layout.x[bar::PET]=Some(22.0-(self.notice_size(a).0+self.pet_space())/2.0);}
-            else if self.island_lyrics_active() {layout.x[bar::PET]=Some(60.0-self.lyric_bar_width()/2.0);}
+            else if self.island_lyrics_active() {layout.x[bar::PET]=Some(60.0+self.yield_lead()-self.lyric_bar_width()/2.0);}
         }
         let centered=!self.island_lyrics_active() && (self.notice.is_none() || self.open);
         self.resident.step(layout,dt,ctx.style().animation_time>0.0&&bar::animations_enabled(),centered);
@@ -4292,14 +4293,23 @@ impl App {
             let width=self.w.pos.max(content_width);
             let left=local_cx-width/2.0;
             let center_y=BAR_H/2.0;
+            // 歌词条最左侧也放临时极简刘海的减号（展开态在头部右侧已有一个）。
+            // 歌词条稳定显示时才注册，收展途中让位给常驻条上的同一个按钮，避免重名热区。
+            let lead=self.yield_lead();
+            if !self.open && lead>0.0 && lyric_alpha>=0.997 {
+                let response=c.ui.interact(c.rect(left+8.0,4.0,16.0,22.0),egui::Id::new("yield-to-line"),egui::Sense::click());
+                c.seg((left+12.0,center_y),(left+20.0,center_y),1.8,theme::WHITE);
+                if response.clicked() { self.yield_island(); }
+            }
+            let art_x=left+12.0+lead;
             if let Some((image,texture))=&self.music_artwork {
                 let [width,height]=image.size;
                 let uv_size=if width>height {egui::vec2(height as f32/width as f32,1.0)}else{egui::vec2(1.0,width as f32/height as f32)};
                 let uv=Rect::from_center_size(Pos2::new(0.5,0.5),uv_size);
-                c.painter.add(egui::epaint::RectShape::filled(c.rect(left+12.0,center_y-10.0,20.0,20.0),5.0*c.s,Color32::WHITE).with_texture(texture.id(),uv));
+                c.painter.add(egui::epaint::RectShape::filled(c.rect(art_x,center_y-10.0,20.0,20.0),5.0*c.s,Color32::WHITE).with_texture(texture.id(),uv));
             } else {
-                c.fill(left+12.0,center_y-10.0,20.0,20.0,5.0,theme::CARD);
-                paint::note(&c,left+22.0,center_y,13.0,theme::WHITE);
+                c.fill(art_x,center_y-10.0,20.0,20.0,5.0,theme::CARD);
+                paint::note(&c,art_x+10.0,center_y,13.0,theme::WHITE);
             }
             let index=lyric.unwrap_or(0);
             let id=egui::Id::new("island-lyric-line");
