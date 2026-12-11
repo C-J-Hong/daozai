@@ -1611,6 +1611,124 @@ pub(crate) fn settings_label(ui:&mut egui::Ui,text:&str){
     ui.label(egui::RichText::new(text).size(11.5).color(settings_color(ctx,Color32::from_gray(185),Color32::from_gray(70))));
     ui.add_space(2.0);
 }
+
+impl App {
+    /// 「关于」页的数据目录卡片：当前目录、旧数据的位置，以及打开、更改、恢复默认。
+    fn data_location_card(&mut self, ui: &mut egui::Ui) {
+        #[cfg(test)]
+        let status = self.data_dir_preview.clone().unwrap_or_else(crate::data_location::Status::sample);
+        #[cfg(not(test))]
+        let status = crate::data_location::Status::load();
+        let ctx = ui.ctx().clone();
+        let path = |ui: &mut egui::Ui, caption: &str, path: &std::path::Path| {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(format!("{caption}{}", path.display()))
+                        .size(12.0)
+                        .color(settings_color(&ctx, Color32::from_gray(205), Color32::from_gray(45))),
+                )
+                .wrap(),
+            );
+        };
+        settings_label(ui, crate::tr!("数据目录", "Data Folder"));
+        settings_card(ui, |ui| {
+            path(ui, crate::tr!("当前：", "Current: "), &status.dir);
+            if let Some(moving) = &status.moving {
+                path(ui, crate::tr!("迁移到：", "Moving to: "), &moving.to);
+            }
+            // 迁移后旧数据留在原处，由用户自己决定要不要删。
+            for old in &status.previous {
+                path(ui, crate::tr!("旧数据：", "Old data: "), old);
+            }
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(crate::tr!("打开本地数据目录", "Open Data Folder")).clicked() {
+                    self.pending.push(Cmd::Open(status.dir.clone()));
+                }
+                if let Some(old) = status.previous.first() {
+                    let open = ui
+                        .button(crate::tr!("打开旧目录", "Open Old Folder"))
+                        .on_hover_text(old.display().to_string());
+                    if open.clicked() {
+                        self.pending.push(Cmd::Open(old.clone()));
+                    }
+                }
+                if status.env_override {
+                    return;
+                }
+                if status.moving.is_some() {
+                    if ui
+                        .button(crate::tr!("立即重启", "Restart Now"))
+                        .on_hover_text(crate::tr!("现在重启并完成迁移", "Restart now to finish the move"))
+                        .clicked()
+                    {
+                        self.pending.push(Cmd::RestartApp);
+                    }
+                    if ui.button(crate::tr!("取消更改", "Cancel Change")).clicked() {
+                        self.pending.push(Cmd::CancelDataDirMove);
+                    }
+                    return;
+                }
+                if ui
+                    .button(crate::tr!("更改数据目录…", "Change Data Folder…"))
+                    .on_hover_text(crate::tr!(
+                        "换一个文件夹存放设置、待办、日程等全部数据",
+                        "Move all data (settings, to-dos, calendars and more) to another folder"
+                    ))
+                    .clicked()
+                {
+                    self.pending.push(Cmd::ChangeDataDir);
+                }
+                if !status.is_default() {
+                    let restore = ui
+                        .button(crate::tr!("恢复默认目录", "Restore Default Folder"))
+                        .on_hover_text(format!(
+                            "{}{}",
+                            crate::tr!("迁回：", "Move back to: "),
+                            status.default_dir.display()
+                        ));
+                    if restore.clicked() {
+                        self.pending.push(Cmd::RestoreDefaultDataDir);
+                    }
+                }
+            });
+            if status.env_override {
+                settings_hint(ui, crate::tr!(
+                    "当前目录由环境变量 DAOZAI_DATA_DIR 指定，不能在这里更改。",
+                    "This folder is set by the DAOZAI_DATA_DIR environment variable and cannot be changed here."
+                ));
+                return;
+            }
+            if status.moving.is_some() {
+                settings_hint(ui, crate::tr!(
+                    "下次启动岛仔时迁移，完成之前当前目录保持不变。",
+                    "The move happens the next time Daozai starts. The current folder stays unchanged until it finishes."
+                ));
+                if let Some(error) = &status.last_error {
+                    let error = format!("{}{error}", crate::tr!("上次迁移没有完成：", "The last move did not finish: "));
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(error)
+                                .size(11.5)
+                                .color(settings_color(&ctx, Color32::from_rgb(255, 125, 125), Color32::from_rgb(184, 34, 34))),
+                        )
+                        .wrap(),
+                    );
+                }
+            } else {
+                settings_hint(ui, crate::tr!(
+                    "更改或恢复默认后，下次启动岛仔时把数据复制到新的目录，核对通过再切换。新目录必须是空的。",
+                    "After a change, the move happens the next time Daozai starts: the data is copied to the new folder and verified before Daozai switches over. The new folder must be empty."
+                ));
+            }
+            if !status.previous.is_empty() {
+                settings_hint(ui, crate::tr!(
+                    "迁移后旧目录里的数据原样保留，岛仔不会删除它。确认新目录使用正常后，可以打开旧目录自行删除；要迁回那个目录，需要先把里面的旧数据清空。",
+                    "After a move the data in the old folder is kept; Daozai never deletes it. Once the new folder works, open the old folder and delete it yourself. To move back there, clear its old data first."
+                ));
+            }
+        });
+    }
+}
 const SUPPORT_RECENT_URI: &str = "support-recent-uri";
 const SUPPORT_WALL_URI: &str = "support-wall-uri";
 
@@ -3318,7 +3436,6 @@ impl App {
                             });
                             ui.label(egui::RichText::new(crate::tr!("桌面顶部的音乐、专注、提醒与日程小助手。", "Music, focus timers, alerts, and your calendar at the top of your desktop.")).size(12.0).color(settings_color(ctx,Color32::from_gray(180),Color32::from_gray(75))));
                             ui.horizontal_wrapped(|ui|{
-                                if ui.button(crate::tr!("打开本地数据目录", "Open Data Folder")).clicked(){self.pending.push(Cmd::Open(crate::model::config_dir()));}
                                 if ui.button(crate::tr!("收集诊断", "Collect Diagnostics")).clicked(){
                                     // 另起 `daozai.exe --collect-diagnostics`：在新窗口里收集，诊断包保存到桌面并自动选中。
                                     if crate::diagnostics_tool::launch().is_err(){self.say(crate::tr!("无法启动诊断收集，请从开始菜单打开「收集岛仔诊断」", "Could not open diagnostics. Launch Daozai Diagnostics from the Start menu."));}
@@ -3327,6 +3444,7 @@ impl App {
                                 ui.hyperlink_to("CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/");
                             });
                         });
+                        self.data_location_card(ui);
                     }
                     }
                 });

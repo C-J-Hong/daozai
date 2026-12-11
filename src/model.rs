@@ -7,8 +7,9 @@
 //!   %APPDATA%\Daozai\water.txt      -> bottle=<ml> / goal=<ml> / start=YYYY-MM-DD
 //!   %APPDATA%\Daozai\shelf.txt      -> 置物清单（每行一个绝对路径）
 //!
-//! 设置环境变量 `DAOZAI_DATA_DIR` 可把以上目录整体改到别处（用于与已安装的
-//! 原工具并存、或跑测试时不碰真实数据）。
+//! 用户在设置里更改数据目录后，数据复制到新的目录（旧目录原样保留），位置记在
+//! `%LOCALAPPDATA%\Daozai`（见 `data_location`）。环境变量 `DAOZAI_DATA_DIR` 优先于位置记录，
+//! 可把目录整体改到别处（用于与已安装的原工具并存、或跑测试时不碰真实数据）。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -104,11 +105,17 @@ fn env_dir(key: &str) -> PathBuf {
     PathBuf::from(std::env::var(key).unwrap_or_else(|_| ".".into()))
 }
 
+/// 没有环境变量也没有自定义时使用的数据目录：`%APPDATA%\Daozai`。
+pub(crate) fn default_dir() -> PathBuf {
+    env_dir("APPDATA").join("Daozai")
+}
+
+/// 用户数据目录：环境变量 `DAOZAI_DATA_DIR` 优先，其次是用户在设置里选的目录。
 pub fn config_dir() -> PathBuf {
     if let Ok(root) = std::env::var("DAOZAI_DATA_DIR") {
         return PathBuf::from(root);
     }
-    env_dir("APPDATA").join("Daozai")
+    crate::data_location::current(&default_dir())
 }
 
 fn read_kv(path: &Path) -> Vec<(String, String)> {

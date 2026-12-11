@@ -265,6 +265,12 @@ pub enum Cmd {
     CalendarImport,
     /// 重启岛仔（切换渲染方式后生效）。
     RestartApp,
+    /// 选择新的数据目录，重启时迁移。
+    ChangeDataDir,
+    /// 迁回默认数据目录，重启时迁移。
+    RestoreDefaultDataDir,
+    /// 取消还没执行的目录迁移。
+    CancelDataDirMove,
 }
 
 /// 毛玻璃皮肤下原生窗口区域的组成部分（相对 `win` 左上角，逻辑点）。
@@ -1023,6 +1029,9 @@ pub struct App {
     bar_horizontal_width: f32,
     pub(crate) settings_focus_requested:bool,
     pub(crate) settings_tab:usize,
+    /// 测试用：指定「关于」页数据目录卡片显示的状态，不指定时读取实际状态。
+    #[cfg(test)]
+    pub(crate) data_dir_preview:Option<crate::data_location::Status>,
     #[cfg(feature="sdk-js")]
     pub(crate) settings_plugin:Option<String>,
     pub(crate) settings_category:usize,
@@ -1270,7 +1279,7 @@ impl App {
             #[cfg(feature="sdk-js")]
             settings_plugin:None,
             mouse_passthrough_enabled: false,
-            forced_open_until:0.0, settings_open:false, settings_window:std::sync::Arc::new(std::sync::Mutex::new(crate::settings_window::State::load())), displays:Vec::new(), browser_at_top:false, browser_minimal_active:false, yielded:false, glass_tint:0.0, fluid:Default::default(), fluid_origin:Pos2::ZERO, fluid_art:None, fluid_title:String::new(), screen:None, horizontal_width:WIN_W, bar_horizontal_width:WIN_W, settings_focus_requested:false, settings_tab:0, settings_category:0, messenger_statuses:Default::default(), notification_apps:model::NotificationApps::load(), subpage:None, task_dialog:None,
+            forced_open_until:0.0, settings_open:false, settings_window:std::sync::Arc::new(std::sync::Mutex::new(crate::settings_window::State::load())), displays:Vec::new(), browser_at_top:false, browser_minimal_active:false, yielded:false, glass_tint:0.0, fluid:Default::default(), fluid_origin:Pos2::ZERO, fluid_art:None, fluid_title:String::new(), screen:None, horizontal_width:WIN_W, bar_horizontal_width:WIN_W, settings_focus_requested:false, settings_tab:0, #[cfg(test)] data_dir_preview:None, settings_category:0, messenger_statuses:Default::default(), notification_apps:model::NotificationApps::load(), subpage:None, task_dialog:None,
             listener_status: crate::tr!("尚未连接", "Not connected").into(),
             notification_bell_until: 0.0, notification_bell_at: -10.0, notice: None, hud_notice: None, hud_alpha: 0.0, notice_width:Spring::new(0.0,CLOSE.0,CLOSE.1), notice_details:false, pending_messengers:Vec::new(), messenger_scroll:0.0, alerts: Default::default(), history: Default::default(), pending: vec![],
             #[cfg(windows)]

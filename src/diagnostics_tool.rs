@@ -95,10 +95,12 @@ mod archive {
             .clone()
             .or_else(desktop)
             .unwrap_or_else(|| data_dir.to_owned());
-        let private_paths: Vec<_> = ["LOCALAPPDATA", "APPDATA", "USERPROFILE"]
+        let mut private_paths: Vec<_> = ["LOCALAPPDATA", "APPDATA", "USERPROFILE"]
             .into_iter()
             .filter_map(|key| std::env::var(key).ok().map(|value| (key, value)))
             .collect();
+        // 自定义的数据目录不在上面这些路径下，也要在诊断包里打码。
+        private_paths.push(("DAOZAI_DATA_DIR", data_dir.to_string_lossy().to_string()));
         let archive = save(data_dir, &target, environment::collect(), &private_paths)
             .map_err(|error| format!("无法保存诊断包：{error}"))?;
         if output.is_none() {

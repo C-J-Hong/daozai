@@ -266,6 +266,58 @@ impl Shell {
         std::process::exit(0);
     }
 
+    /// 更改或恢复数据目录：选文件夹、确认，然后记下计划，重启时执行迁移。
+    fn change_data_dir(&mut self, restore: bool) {
+        #[cfg(windows)]
+        {
+            use daozai::data_location;
+            // `to`：`None` 表示取消选择；`Some(None)` 表示恢复默认目录；`Some(Some(路径))` 是选定的文件夹。
+            let picked = if restore {
+                Some(None)
+            } else {
+                match daozai::system::pick_folder_for(daozai::tr!("选择新的数据目录", "Choose a new data folder")) {
+                    Ok(Some(path)) => Some(Some(path)),
+                    Ok(None) => None,
+                    Err(_) => {
+                        self.app.say(daozai::tr!("无法打开文件夹选择窗口。", "Could not open the folder picker."));
+                        None
+                    }
+                }
+            };
+            let Some(to) = picked else { return; };
+            if let Err(error) = data_location::check(to.as_deref()) {
+                self.app.say(error);
+                return;
+            }
+            let target = to.clone().unwrap_or_else(data_location::default_dir);
+            let confirm = format!(
+                "{}\n{}\n\n{}\n\n{}",
+                if restore {
+                    daozai::tr!("恢复默认目录后，岛仔的数据会迁回：", "After restoring, Daozai moves its data back to:")
+                } else {
+                    daozai::tr!("更改后，岛仔的数据会迁移到：", "After the change, Daozai moves its data to:")
+                },
+                target.display(),
+                daozai::tr!(
+                    "迁移在下次启动岛仔时进行：把全部数据复制到新目录并逐项核对，核对通过后切换，新目录所在的磁盘要有足够的可用空间。旧目录里的数据原样保留，岛仔不会删除它，不需要时由你自行删除。迁移期间请不要关闭岛仔。",
+                    "The move happens the next time Daozai starts: all data is copied to the new folder and verified, and Daozai switches over once everything checks out. The destination drive needs enough free space. The data in the old folder is kept and Daozai never deletes it; delete it yourself when you no longer need it. Keep Daozai open while it moves."
+                ),
+                daozai::tr!("现在记下这个更改吗？", "Save this change now?")
+            );
+            if !data_location::ask(&confirm) { return; }
+            match data_location::plan(to.as_deref()) {
+                Ok(_) if restore => self.app.say(daozai::tr!("已记下：下次启动时迁回默认目录。", "Saved. Daozai moves back to the default folder on the next start.")),
+                Ok(_) => self.app.say(daozai::tr!("已记下：下次启动时迁移到新的数据目录。", "Saved. Daozai moves to the new data folder on the next start.")),
+                Err(error) => self.app.say(error),
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = restore;
+            self.app.say(daozai::tr!("更改数据目录目前只支持 Windows。", "Changing the data folder is only available on Windows."));
+        }
+    }
+
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         diagnostics::graphics(cc);
         let running_compat=cc.wgpu_render_state.is_some();
@@ -1221,6 +1273,15 @@ impl eframe::App for Shell {
                 Cmd::RestartApp=>{
                     if !self.restart_app(){self.app.say(daozai::tr!("无法重新启动岛仔，请从托盘退出后手动打开", "Could not restart Daozai. Quit from the tray and reopen it."));}
                 }
+                Cmd::ChangeDataDir=>self.change_data_dir(false),
+                Cmd::RestoreDefaultDataDir=>self.change_data_dir(true),
+                Cmd::CancelDataDirMove=>{
+                    match daozai::data_location::cancel(){
+                        Ok(notes) if notes.is_empty()=>self.app.say(daozai::tr!("已取消更改，数据目录没有变化。", "The change was cancelled. The data folder is unchanged.")),
+                        Ok(notes)=>self.app.say(format!("{}\n{}",daozai::tr!("已取消更改，数据目录没有变化。", "The change was cancelled. The data folder is unchanged."),notes.join("\n"))),
+                        Err(error)=>self.app.say(error),
+                    }
+                },
                 Cmd::Open(p) => {if let Err(e)=open_path(&p){self.app.say(e);}},
                 Cmd::OpenUrl(url)=>{
                     if let Some(url)=daozai::mail::web_url(&url) {
@@ -1869,6 +1930,9 @@ fn run() -> eframe::Result<()> {
         }
         return Ok(());
     }
+    // 数据目录的迁移放在单实例检查之后：有别的岛仔在用旧目录时不能动它。
+    // 确认只有自己之后先迁完，再读配置、建窗口。
+    if daozai::data_location::startup()==daozai::data_location::Startup::Exit {return Ok(());}
     #[cfg(windows)]
     if !profiling_island(){std::thread::spawn(daozai::record_install_size);}
     diagnostics::startup("初始化图形窗口");
