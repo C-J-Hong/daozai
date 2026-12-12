@@ -49,6 +49,9 @@ fn has(texts: &[String], text: &str) -> bool {
     texts.iter().any(|found| found == text)
 }
 
+/// 选了还留着旧数据的目录时显示在卡片里的提示，用来导出画面。
+const REFUSED: &str = "这个文件夹里还留着上次迁出的旧数据。岛仔不删除旧数据，请先打开它，把里面的内容删除或移走，然后再迁移：D:\\DaozaiData";
+
 #[test]
 fn about_page_shows_the_data_folder_and_the_actions_for_its_state() {
     let _g = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
@@ -83,6 +86,11 @@ fn about_page_shows_the_data_folder_and_the_actions_for_its_state() {
     let joined = texts.join("\n");
     assert!(joined.contains("岛仔不会删除它"), "要说明旧数据由用户自己处理：{joined}");
     assert!(joined.contains("清空"), "要说明迁回旧目录前需要先清空：{joined}");
+    // 更改被拒绝：原因直接显示在卡片里。浮层提示在桌面顶部的岛仔条上，在设置窗口里操作时看不到。
+    h.app.data_dir_note = Some(("请先把旧数据清空".into(), true));
+    let texts = about_texts(&mut h);
+    assert!(has(&texts, "请先把旧数据清空"), "拒绝的原因要显示在卡片里");
+    h.app.data_dir_note = None;
     // 已安排迁移：显示目标目录，可以立即重启或取消，不能再次更改。
     let moving = Some(Moving { phase: Phase::Plan, to: custom.into() });
     h.app.data_dir_preview = Some(status(default_dir, default_dir, moving, Some("目标磁盘空间不够")));
@@ -122,6 +130,7 @@ fn data_folder_gallery() {
         ("data-folder-default", status(default_dir, default_dir, None, None)),
         ("data-folder-custom", status(custom, default_dir, None, None)),
         ("data-folder-leftover", leftover),
+        ("data-folder-refused", status(custom, default_dir, None, None)),
         (
             "data-folder-pending",
             status(
@@ -148,6 +157,7 @@ fn data_folder_gallery() {
             h.app.settings.settings_theme = theme;
             h.app.settings_tab = 9;
             h.app.data_dir_preview = Some(status.clone());
+            h.app.data_dir_note = (name == "data-folder-refused").then(|| (REFUSED.to_owned(), true));
             h.app.open_settings();
             h.ctx.set_embed_viewports(false);
             let size = egui::vec2(740.0, 620.0);

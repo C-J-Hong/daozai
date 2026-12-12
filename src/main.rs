@@ -267,7 +267,9 @@ impl Shell {
     }
 
     /// 更改或恢复数据目录：选文件夹、确认，然后记下计划，重启时执行迁移。
+    /// 结果写在「关于」页的卡片里：浮层提示在桌面顶部的岛仔条上，在设置窗口里看不到。
     fn change_data_dir(&mut self, restore: bool) {
+        self.app.data_dir_note = None;
         #[cfg(windows)]
         {
             use daozai::data_location;
@@ -279,14 +281,17 @@ impl Shell {
                     Ok(Some(path)) => Some(Some(path)),
                     Ok(None) => None,
                     Err(_) => {
-                        self.app.say(daozai::tr!("无法打开文件夹选择窗口。", "Could not open the folder picker."));
+                        self.app.data_dir_note = Some((
+                            daozai::tr!("无法打开文件夹选择窗口。", "Could not open the folder picker.").into(),
+                            true,
+                        ));
                         None
                     }
                 }
             };
             let Some(to) = picked else { return; };
             if let Err(error) = data_location::check(to.as_deref()) {
-                self.app.say(error);
+                self.app.data_dir_note = Some((error, true));
                 return;
             }
             let target = to.clone().unwrap_or_else(data_location::default_dir);
@@ -306,15 +311,15 @@ impl Shell {
             );
             if !data_location::ask(&confirm) { return; }
             match data_location::plan(to.as_deref()) {
-                Ok(_) if restore => self.app.say(daozai::tr!("已记下：下次启动时迁回默认目录。", "Saved. Daozai moves back to the default folder on the next start.")),
-                Ok(_) => self.app.say(daozai::tr!("已记下：下次启动时迁移到新的数据目录。", "Saved. Daozai moves to the new data folder on the next start.")),
-                Err(error) => self.app.say(error),
+                Ok(_) if restore => self.app.data_dir_note = Some((daozai::tr!("已记下：下次启动时迁回默认目录。", "Saved. Daozai moves back to the default folder on the next start.").into(), false)),
+                Ok(_) => self.app.data_dir_note = Some((daozai::tr!("已记下：下次启动时迁移到新的数据目录。", "Saved. Daozai moves to the new data folder on the next start.").into(), false)),
+                Err(error) => self.app.data_dir_note = Some((error, true)),
             }
         }
         #[cfg(not(windows))]
         {
             let _ = restore;
-            self.app.say(daozai::tr!("更改数据目录目前只支持 Windows。", "Changing the data folder is only available on Windows."));
+            self.app.data_dir_note = Some((daozai::tr!("更改数据目录目前只支持 Windows。", "Changing the data folder is only available on Windows.").into(), true));
         }
     }
 
@@ -1277,9 +1282,9 @@ impl eframe::App for Shell {
                 Cmd::RestoreDefaultDataDir=>self.change_data_dir(true),
                 Cmd::CancelDataDirMove=>{
                     match daozai::data_location::cancel(){
-                        Ok(notes) if notes.is_empty()=>self.app.say(daozai::tr!("已取消更改，数据目录没有变化。", "The change was cancelled. The data folder is unchanged.")),
-                        Ok(notes)=>self.app.say(format!("{}\n{}",daozai::tr!("已取消更改，数据目录没有变化。", "The change was cancelled. The data folder is unchanged."),notes.join("\n"))),
-                        Err(error)=>self.app.say(error),
+                        Ok(notes) if notes.is_empty()=>self.app.data_dir_note=Some((daozai::tr!("已取消更改，数据目录没有变化。", "The change was cancelled. The data folder is unchanged.").into(),false)),
+                        Ok(notes)=>self.app.data_dir_note=Some((format!("{}\n{}",daozai::tr!("已取消更改，数据目录没有变化。", "The change was cancelled. The data folder is unchanged."),notes.join("\n")),false)),
+                        Err(error)=>self.app.data_dir_note=Some((error,true)),
                     }
                 },
                 Cmd::Open(p) => {if let Err(e)=open_path(&p){self.app.say(e);}},

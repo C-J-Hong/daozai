@@ -1620,6 +1620,7 @@ impl App {
         #[cfg(not(test))]
         let status = crate::data_location::Status::load();
         let ctx = ui.ctx().clone();
+        let note = self.data_dir_note.clone();
         let path = |ui: &mut egui::Ui, caption: &str, path: &std::path::Path| {
             ui.add(
                 egui::Label::new(
@@ -1691,6 +1692,21 @@ impl App {
                     }
                 }
             });
+            // 更改、恢复、取消的结果紧跟在按钮下面。浮层提示显示在桌面顶部的岛仔条上，在这里操作时看不到。
+            if let Some((text, error)) = &note {
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(text.as_str())
+                            .size(12.0)
+                            .color(if *error {
+                                settings_color(&ctx, Color32::from_rgb(255, 125, 125), Color32::from_rgb(184, 34, 34))
+                            } else {
+                                settings_color(&ctx, Color32::from_gray(210), Color32::from_gray(55))
+                            }),
+                    )
+                    .wrap(),
+                );
+            }
             if status.env_override {
                 settings_hint(ui, crate::tr!(
                     "当前目录由环境变量 DAOZAI_DATA_DIR 指定，不能在这里更改。",
