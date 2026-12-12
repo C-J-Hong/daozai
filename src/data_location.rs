@@ -356,8 +356,8 @@ impl Status {
                 None => (default_dir.clone(), None, Vec::new()),
             }
         };
-        // 用户自己删掉旧数据之后，这一项就不用再提示。
-        previous.retain(|old| !same(old, &dir) && place(old) == Place::Full);
+        // 用户自己删掉旧数据之后，这一项就不用再提示；只剩一份说明文件的也不算旧数据。
+        previous.retain(|old| !same(old, &dir) && place(old) == Place::Full && !holds_only_marker(old));
         let last_error = LAST_ERROR.lock().unwrap_or_else(|error| error.into_inner()).clone();
         Self { dir, default_dir, env_override, moving, last_error, previous }
     }
@@ -889,24 +889,39 @@ fn copy_all(layout: &Layout, state: &mut State, from: &Path, to: &Path, progress
     switch(layout, state, from, to).map_err(|error| unsaved(&error))
 }
 
-/// 切换到新目录：说明文件先写好，再改位置记录。旧目录里的数据原样保留，说明文件里记下迁到了哪里。
+/// 切换到新目录：说明文件先写好，再改位置记录。旧目录里的数据原样保留，说明文件里记下迁到了哪里；
+/// 默认目录里的说明始终指向当前目录。
 fn switch(layout: &Layout, state: &mut State, from: &Path, to: &Path) -> io::Result<()> {
     let custom = !same(to, &layout.default_dir);
     if custom {
         write_marker(to)?;
     }
-    state.dir = custom.then(|| normalize(to));
-    // 用户自己清掉的旧目录不再记着。
-    state.previous.retain(|old| place(old) == Place::Full);
+    let current = normalize(to);
+    state.dir = custom.then(|| current.clone());
+    // 用户自己清掉的旧目录不再记着；只剩一份说明文件的也不算旧数据。
+    state.previous.retain(|old| place(old) == Place::Full && !holds_only_marker(old));
     let text = key(from);
     state.previous.retain(|old| key(old) != text);
     state.previous.insert(0, normalize(from));
     state.previous.truncate(PREVIOUS_LIMIT);
     state.moving = None;
     let saved = save(layout, state);
-    // 说明写不进去也不影响这次迁移：位置记录才是依据。
-    let _ = crate::model::atomic_write(&from.join(MARKER_FILE), note(to).as_bytes());
+    // 离开的那个目录里，说明改成「迁到了哪里」。写不进去也不影响这次迁移：位置记录才是依据，
+    // 默认目录那一份启动时还会再补。
+    let _ = crate::model::atomic_write(&from.join(MARKER_FILE), note(&current).as_bytes());
+    if custom {
+        point_default_note_to(layout, &current);
+    }
     saved
+}
+
+/// 让默认目录里的说明指向当前目录：迁移时没写成、或者更早的版本留下的旧指向，都在这里补上。
+fn point_default_note_to(layout: &Layout, dir: &Path) {
+    if same(dir, &layout.default_dir) || moved_to(&layout.default_dir).as_deref() == Some(dir) {
+        return;
+    }
+    let _ = fs::create_dir_all(&layout.default_dir);
+    let _ = crate::model::atomic_write(&layout.default_dir.join(MARKER_FILE), note(dir).as_bytes());
 }
 
 /// 取消还没切换的迁移，返回需要告诉用户的事项。
@@ -1267,6 +1282,8 @@ pub fn startup() -> Startup {
         if fs::read_dir(&dir).is_err() {
             return missing_folder(&layout, &mut state, &dir);
         }
+        // 默认目录里的说明始终指向当前目录，位置记录丢失时靠它找回。
+        point_default_note_to(&layout, &dir);
     }
     Startup::Continue
 }
@@ -1696,6 +1713,58 @@ mod tests {
         assert_eq!(moved_to(&to).as_deref(), Some(layout.default_dir.as_path()), "旧目录的说明指向默认目录");
         assert_eq!(moved_to(&layout.default_dir), None, "默认目录现在是当前目录，说明不指向别处");
         assert!(marker_valid(&layout.default_dir));
+    }
+
+    #[test]
+    fn after_several_moves_the_default_folder_still_points_at_the_current_folder() {
+        let (layout, _cleanup) = fixture("twice");
+        seed(&layout.default_dir);
+        let (first, second, third) = (
+            sibling(&layout, "First"),
+            sibling(&layout, "Second"),
+            sibling(&layout, "Third"),
+        );
+        run(&layout, &mut planned(&first)).unwrap();
+        run(&layout, &mut State { dir: Some(first.clone()), ..planned(&second) }).unwrap();
+        // 每一处旧数据的说明都指向当前目录；当前目录自己的说明不指向别处。
+        assert_eq!(moved_to(&layout.default_dir).as_deref(), Some(second.as_path()));
+        assert_eq!(moved_to(&first).as_deref(), Some(second.as_path()));
+        assert_eq!(moved_to(&second), None);
+        // 位置记录丢失：找回的是当前目录，而不是第一次迁到的那个。更早的旧数据目录随记录一起丢了，
+        // 只能重新记下默认目录这一处。
+        fs::remove_file(layout.state_dir.join(STATE_FILE)).unwrap();
+        let recovered = load(&layout).unwrap().unwrap();
+        assert_eq!(recovered.dir, Some(normalize(&second)));
+        assert_eq!(recovered.previous, vec![normalize(&layout.default_dir)]);
+        // 默认目录被整个删掉以后又迁了一次：它会带着一份说明重新出现，这不算旧数据。
+        save(&layout, &recovered).unwrap();
+        fs::remove_dir_all(&layout.default_dir).unwrap();
+        run(&layout, &mut State { dir: Some(second.clone()), ..planned(&third) }).unwrap();
+        assert_eq!(moved_to(&layout.default_dir).as_deref(), Some(third.as_path()), "默认目录重新带着说明出现");
+        let status = Status::read(Some(layout.clone()), false);
+        assert_eq!(status.previous, vec![normalize(&second)]);
+    }
+
+    #[test]
+    fn a_stale_note_in_the_default_folder_is_corrected() {
+        let (layout, _cleanup) = fixture("pointer");
+        seed(&layout.default_dir);
+        let to = sibling(&layout, "Moved");
+        fs::create_dir_all(&to).unwrap();
+        write_marker(&to).unwrap();
+        // 默认目录里的说明还指向一个过时的位置：改成当前目录。
+        let outdated = sibling(&layout, "Outdated");
+        fs::write(layout.default_dir.join(MARKER_FILE), note(&outdated)).unwrap();
+        point_default_note_to(&layout, &normalize(&to));
+        assert_eq!(moved_to(&layout.default_dir).as_deref(), Some(to.as_path()));
+        assert!(!layout.state_dir.join(STATE_FILE).exists(), "只改说明，不改位置记录");
+        // 默认目录被删掉：带着说明重新出现，不算旧数据。
+        fs::remove_dir_all(&layout.default_dir).unwrap();
+        point_default_note_to(&layout, &normalize(&to));
+        assert_eq!(moved_to(&layout.default_dir).as_deref(), Some(to.as_path()));
+        // 当前目录就是默认目录时不动它。
+        point_default_note_to(&layout, &layout.default_dir);
+        assert_eq!(moved_to(&layout.default_dir).as_deref(), Some(to.as_path()));
     }
 
     fn link_folder(link: &Path, target: &Path) -> bool {

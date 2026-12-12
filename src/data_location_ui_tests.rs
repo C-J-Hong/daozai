@@ -86,6 +86,14 @@ fn about_page_shows_the_data_folder_and_the_actions_for_its_state() {
     let joined = texts.join("\n");
     assert!(joined.contains("岛仔不会删除它"), "要说明旧数据由用户自己处理：{joined}");
     assert!(joined.contains("清空"), "要说明迁回旧目录前需要先清空：{joined}");
+    // 连续迁移多次：只显示最近的一次，更早的标出数量，不逐行列出。
+    let mut several = status(custom, default_dir, None, None);
+    several.previous = vec![default_dir.into(), r"D:\Older".into()];
+    h.app.data_dir_preview = Some(several);
+    let texts = about_texts(&mut h);
+    assert!(has(&texts, &format!("旧数据：{default_dir}（另有 1 处）")));
+    assert!(!has(&texts, r"旧数据：D:\Older"), "更早的不逐行显示");
+    h.app.data_dir_preview = Some(status(custom, default_dir, None, None));
     // 更改被拒绝：原因直接显示在卡片里。浮层提示在桌面顶部的岛仔条上，在设置窗口里操作时看不到。
     h.app.data_dir_note = Some(("请先把旧数据清空".into(), true));
     let texts = about_texts(&mut h);
@@ -126,10 +134,13 @@ fn data_folder_gallery() {
     let custom = r"D:\DaozaiData";
     let mut leftover = status(custom, default_dir, None, None);
     leftover.previous = vec![default_dir.into()];
+    let mut several = status(custom, default_dir, None, None);
+    several.previous = vec![default_dir.into(), r"D:\Older".into()];
     let states: Vec<(&str, Status)> = vec![
         ("data-folder-default", status(default_dir, default_dir, None, None)),
         ("data-folder-custom", status(custom, default_dir, None, None)),
         ("data-folder-leftover", leftover),
+        ("data-folder-several", several),
         ("data-folder-refused", status(custom, default_dir, None, None)),
         (
             "data-folder-pending",

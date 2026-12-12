@@ -1637,9 +1637,39 @@ impl App {
             if let Some(moving) = &status.moving {
                 path(ui, crate::tr!("迁移到：", "Moving to: "), &moving.to);
             }
-            // 迁移后旧数据留在原处，由用户自己决定要不要删。
-            for old in &status.previous {
-                path(ui, crate::tr!("旧数据：", "Old data: "), old);
+            // 迁移后旧数据留在原处，由用户自己决定要不要删。只显示最近的一次；更早的还有没清理的，
+            // 在后面标出数量，鼠标悬停能看到位置。
+            if let Some(old) = status.previous.first() {
+                let more = status.previous.len() - 1;
+                let text = if more == 0 {
+                    format!("{}{}", crate::tr!("旧数据：", "Old data: "), old.display())
+                } else {
+                    format!(
+                        "{}{}{}",
+                        crate::tr!("旧数据：", "Old data: "),
+                        old.display(),
+                        crate::tr!("（另有 {more} 处）", " ({more} more)"; more = more)
+                    )
+                };
+                let line = ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(text)
+                            .size(12.0)
+                            .color(settings_color(&ctx, Color32::from_gray(205), Color32::from_gray(45))),
+                    )
+                    .wrap(),
+                );
+                if more > 0 {
+                    line.on_hover_text(format!(
+                        "{}\n{}",
+                        crate::tr!("更早迁出的旧数据还留在这些目录里：", "Older data is still kept in:"),
+                        status.previous[1..]
+                            .iter()
+                            .map(|old| old.display().to_string())
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    ));
+                }
             }
             ui.horizontal_wrapped(|ui| {
                 if ui.button(crate::tr!("打开本地数据目录", "Open Data Folder")).clicked() {
