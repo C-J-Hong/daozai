@@ -2140,7 +2140,15 @@ const TOP_BAR_PLACEMENT_LABEL: SettingsText = ("显示方式", "Placement");
 const BACKGROUND_BLUR_LABEL: SettingsText = ("背景模糊", "Background Blur");
 const WEATHER_AUTO_LOCATE_LABEL: SettingsText = ("自动定位", "Auto-detect");
 
-fn settings_text((chinese, english): SettingsText) -> &'static str {
+const TIME_ISLE_SHORTCUT_LABEL: SettingsText = ("快捷入口", "Shortcut");
+#[cfg(windows)]
+pub(crate) const SHELF_API_URL_LABEL: SettingsText = ("服务地址", "API URL");
+#[cfg(windows)]
+pub(crate) const SHELF_API_MODEL_LABEL: SettingsText = ("模型", "Model");
+#[cfg(windows)]
+pub(crate) const SHELF_API_KEY_LABEL: SettingsText = ("API 密钥", "API key");
+
+pub(crate) fn settings_text((chinese, english): SettingsText) -> &'static str {
     if crate::locale::is_english() { english } else { chinese }
 }
 
@@ -2198,6 +2206,13 @@ pub(crate) fn settings_search_items(tab: usize) -> &'static [(Target, SettingsTe
         5 => &[
             (Target::ClipboardHistory, ("记录剪贴板", "Clipboard History"), ("剪贴板历史|粘贴板|粘贴板历史", "")),
             (Target::OpenClipboard, ("打开剪贴板", "Open Clipboard"), NO_SEARCH_ALIAS),
+            #[cfg(windows)]
+            (Target::ShelfApiUrl, SHELF_API_URL_LABEL, ("翻译|润色|自备 API|翻译与润色|翻译与润色 · 自备 API",
+                "Translate|Translation|Polish|Polishing|Your API|Bring your own API|Translate & polish|Translate & polish · Your API")),
+            #[cfg(windows)]
+            (Target::ShelfApiModel, SHELF_API_MODEL_LABEL, NO_SEARCH_ALIAS),
+            #[cfg(windows)]
+            (Target::ShelfApiKey, SHELF_API_KEY_LABEL, NO_SEARCH_ALIAS),
         ],
         6 => &[
             (Target::EnableAlerts, ("提醒总开关", "Enable Alerts"), ("通知", "Notification alerts")),
@@ -2257,6 +2272,7 @@ pub(crate) fn settings_search_items(tab: usize) -> &'static [(Target, SettingsTe
             (Target::WirelessBattery, ("无线设备电量", "Wireless Battery Levels"), ("蓝牙|蓝牙电量", "Bluetooth|Bluetooth battery")),
             (Target::IslandAlerts, ("岛上提示", "Island Alerts"), ("电量提醒", "Battery Alerts")),
         ],
+        SETTINGS_TAB_TIME_ISLAND => &[(Target::TimeIsleShortcut, TIME_ISLE_SHORTCUT_LABEL, NO_SEARCH_ALIAS)],
         _ => &[],
     }
 }
@@ -3434,16 +3450,18 @@ impl App {
                                 Some(page)=>self.navigation_page_name(page).to_owned(),
                                 None=>hidden.to_owned(),
                             };
-                            settings_control_row(ui,crate::tr!("快捷入口", "Shortcut"),SETTINGS_LABEL_W,|ui|{
-                                egui::ComboBox::from_id_salt("time-island-shortcut").width(170.0).selected_text(selected).show_ui(ui,|ui|{
-                                    ui.selectable_value(&mut shortcut,None,hidden);
-                                    for page in self.shortcut_pages() {
-                                        ui.selectable_value(&mut shortcut,Some(page),self.navigation_page_name(page));
-                                    }
-                                }).response
+                            settings_search_focus::row(ui, Target::TimeIsleShortcut, |ui| {
+                                settings_control_row(ui,settings_text(TIME_ISLE_SHORTCUT_LABEL),SETTINGS_LABEL_W,|ui|{
+                                    egui::ComboBox::from_id_salt("time-island-shortcut").width(170.0).selected_text(selected).show_ui(ui,|ui|{
+                                        ui.selectable_value(&mut shortcut,None,hidden);
+                                        for page in self.shortcut_pages() {
+                                            ui.selectable_value(&mut shortcut,Some(page),self.navigation_page_name(page));
+                                        }
+                                    }).response
+                                });
+                                settings_hint(ui,crate::tr!("选择时光岛底部的快捷入口。所选页面关闭后，入口自动隐藏。", "Choose a shortcut for the bottom of Time Isle. It hides when the selected page is off."));
                             });
                             self.settings.time_island_shortcut=shortcut;
-                            settings_hint(ui,crate::tr!("选择时光岛底部的快捷入口。所选页面关闭后，入口自动隐藏。", "Choose a shortcut for the bottom of Time Isle. It hides when the selected page is off."));
                         }));
                     }
                     11=>{

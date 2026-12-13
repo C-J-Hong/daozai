@@ -996,6 +996,258 @@ fn settings_search_english_words_match_starts_without_internal_fragments() {
     assert!(failures.is_empty(), "候选不符：{failures:?}");
 }
 
+
+#[cfg(windows)]
+#[test]
+fn settings_search_v077_keywords_and_module_visibility() {
+    use crate::app::{SHELF_PAGE, TIME_ISLAND_PAGE};
+    use crate::locale::Language::{Chinese, English};
+    let _guard = ENV_LOCK.lock().unwrap();
+    let mut samples = Vec::new();
+    let mut differences = Vec::new();
+
+    for (language, locale, page, shortcut, cases) in [
+        (Chinese, "zh-CN", "时光岛", "快捷入口", &[
+            ("时光岛", &[("时光岛", None), ("快捷入口", Some("时光岛"))][..]),
+            ("快捷入口", &[("快捷入口", Some("时光岛"))][..]),
+            ("翻译", &[("服务地址", Some("待办与置物"))][..]),
+            ("润色", &[("服务地址", Some("待办与置物"))][..]),
+            ("自备 API", &[("服务地址", Some("待办与置物"))][..]),
+            ("模型", &[("模型", Some("待办与置物"))][..]),
+            ("API 密钥", &[("API 密钥", Some("待办与置物"))][..]),
+            ("保存 API", &[][..]),
+            ("清除配置", &[][..]),
+            ("音乐 歌词", &[("岛上歌词", Some("音乐")), ("展开时显示歌词", Some("音乐")), ("时间偏移", Some("音乐"))][..]),
+        ][..]),
+        (English, "en", "Time Isle", "Shortcut", &[
+            ("Time Isle", &[("Time Isle", None), ("Shortcut", Some("Time Isle"))][..]),
+            ("Shortcut", &[("Shortcut", Some("Time Isle")), ("Open Daozai", Some("General"))][..]),
+            ("Shortcuts", &[("Open Daozai", Some("General"))][..]),
+            ("Translate", &[("API URL", Some("Tasks & Shelf"))][..]),
+            ("Polish", &[("API URL", Some("Tasks & Shelf"))][..]),
+            ("Your API", &[("API URL", Some("Tasks & Shelf"))][..]),
+            ("API URL", &[("API URL", Some("Tasks & Shelf"))][..]),
+            ("Model", &[("Model", Some("Tasks & Shelf"))][..]),
+            ("API key", &[("API key", Some("Tasks & Shelf"))][..]),
+            ("API", &[("API URL", Some("Tasks & Shelf")), ("API key", Some("Tasks & Shelf"))][..]),
+            ("AI", &[("AI Usage", None)][..]),
+            ("Save API", &[][..]),
+            ("Clear API", &[][..]),
+        ][..]),
+    ] {
+        let mut ui = SettingsSearchUi::new(language);
+        let lookup = |ui: &SettingsSearchUi, query| ui.h.app.settings_search_result_order_for_test(query);
+        for &(query, expected) in cases {
+            let rows = lookup(&ui, query);
+            let actual: Vec<_> = rows.iter().map(|(title, page)| (title.as_str(), *page)).collect();
+            if actual != expected { differences.push(format!("{locale} {query}: {actual:?}")); }
+            samples.push(serde_json::json!({"locale":locale, "query":query, "candidates":rows}));
+        }
+        for module in [TIME_ISLAND_PAGE, SHELF_PAGE] {
+            ui.h.app.settings.visible_pages[module] = false;
+        }
+        assert_eq!(lookup(&ui, page).first().map(|row| row.0.as_str()), Some(page));
+        let closed = lookup(&ui, shortcut);
+        if closed.first().is_none_or(|row| row.0 != shortcut) {
+            differences.push(format!("{locale} closed {shortcut}: {closed:?}"));
+        }
+        let api_title = crate::tr!("服务地址", "API URL");
+        if lookup(&ui, api_title).first().is_none_or(|row| row.0 != api_title) {
+            differences.push(format!("{locale} closed {api_title}"));
+        }
+        for module in [TIME_ISLAND_PAGE, SHELF_PAGE] {
+            ui.h.app.settings.hidden_settings_pages[module] = true;
+        }
+        for query in [page, api_title, crate::tr!("翻译", "Translate"), crate::tr!("API 密钥", "API key")] {
+            assert!(lookup(&ui, query).is_empty(), "{locale} hidden {query}");
+        }
+        let expected = if language == English { vec![("Open Daozai".to_owned(), Some("General"))] } else { vec![] };
+        assert_eq!(lookup(&ui, shortcut), expected);
+        let merged = crate::tr!("待办与置物", "Tasks & Shelf");
+        assert!(lookup(&ui, merged).first().is_some_and(|row| row.0 == merged && row.1.is_none()));
+        assert!(!lookup(&ui, merged).iter().any(|row| row.0 == api_title));
+    }
+    if let Some(path) = std::env::var_os("DAOZAI_SETTINGS_SEARCH_PREVIEW") {
+        std::fs::write(std::path::PathBuf::from(path).join("v077-candidates.json"),
+            serde_json::to_vec_pretty(&samples).unwrap()).unwrap();
+    }
+    eprintln!("v077 candidates: {}", serde_json::json!(samples));
+    assert!(differences.is_empty(), "候选不符：{differences:?}");
+}
+
+#[test]
+fn settings_search_time_isle_sidebar_is_reachable_at_each_size() {
+    use crate::extras::SETTINGS_TAB_TIME_ISLAND;
+    use crate::locale::Language::{Chinese, English};
+    use crate::settings_theme::SettingsTheme::{Dark, Light};
+    let _guard = ENV_LOCK.lock().unwrap();
+    for (language, theme, size, suffix) in [
+        (Chinese, Light, [600, 450], "600-zh"),
+        (English, Dark, [600, 450], "600-en"),
+        (English, Dark, [690, 560], "690-en"),
+        (Chinese, Light, [1246, 888], "1246-zh"),
+    ] {
+        let mut ui = SettingsSearchUi::at_size(language, theme, size);
+        let page = crate::tr!("时光岛", "Time Isle");
+        let painted = |ui: &SettingsSearchUi| ui.h.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == page && t.pos.x < 180.0 => {
+                Some((t.visual_bounding_rect(), s.clip_rect))
+            }
+            _ => None,
+        });
+        let initial = painted(&ui);
+        ui.capture(&format!("sidebar-{suffix}-initial.png"));
+        if size == [600, 450] && ui.text(page, true).is_none() {
+            let center = Pos2::new(100.0, 275.0);
+            ui.frame(vec![egui::Event::PointerMoved(center), egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -240.0),
+                modifiers: egui::Modifiers::NONE,
+            }]);
+            for _ in 0..30 { ui.frame(vec![]); }
+        }
+        let (text, clip) = painted(&ui).expect("侧栏绘制时光岛");
+        assert!(clip.contains_rect(text), "时光岛完整可见：{suffix} {text:?} {clip:?}");
+        assert!(ui.text(crate::tr!("关于", "About"), true).is_some());
+        ui.click_at(text.center());
+        assert_eq!(ui.h.app.settings_tab, SETTINGS_TAB_TIME_ISLAND);
+        assert!(ui.text(page, false).is_some());
+        ui.frame(vec![egui::Event::PointerGone]);
+        ui.capture(&format!("sidebar-{suffix}-selected.png"));
+        let normal_icon = ui.sidebar_icon_texture(text.center().y).expect("侧栏时光岛图标");
+        ui.type_query(page);
+        let result = ui.result(page).expect("时光岛直达结果");
+        assert_eq!(ui.sidebar_icon_texture(result.y), Some(normal_icon), "搜索沿用侧栏图标");
+        eprintln!("{suffix}: initial={initial:?}, reachable=({text:?}, {clip:?})");
+    }
+}
+
+
+#[test]
+fn settings_search_time_isle_shortcut_focuses_the_row_without_changing_options() {
+    use crate::app::{FOCUS_PAGE, TIME_ISLAND_PAGE};
+    use crate::extras::SETTINGS_TAB_TIME_ISLAND;
+    use crate::locale::Language::{Chinese, English};
+    use crate::settings_search_focus::{Phase, Target};
+    use crate::settings_theme::SettingsTheme::{Dark, Light};
+    let _guard = ENV_LOCK.lock().unwrap();
+
+    for (language, theme, size, suffix, color) in [
+        (Chinese, Light, [600, 450], "600-zh-light", egui::Color32::from_rgb(214,221,232)),
+        (English, Dark, [690, 560], "690-en-dark", egui::Color32::from_rgb(43,43,46)),
+    ] {
+        let mut ui = SettingsSearchUi::at_size(language, theme, size);
+        let page = crate::tr!("时光岛", "Time Isle");
+        let label = crate::tr!("快捷入口", "Shortcut");
+        let description = crate::tr!("选择时光岛底部的快捷入口。所选页面关闭后，入口自动隐藏。",
+            "Choose a shortcut for the bottom of Time Isle. It hides when the selected page is off.");
+        ui.h.app.settings.visible_pages[TIME_ISLAND_PAGE] = true;
+        ui.h.app.settings.time_island_shortcut = Some(FOCUS_PAGE);
+        let path = crate::model::config_dir().join("settings.txt");
+        let pending = ui.h.app.pending.len();
+        let snapshot = format!("{:?}", ui.h.app.settings);
+        let stored = std::fs::read(&path).ok();
+        let island_page = ui.h.app.page();
+        ui.type_query(page);
+        ui.result_with_page(label, page);
+        ui.click_result(page);
+        assert_eq!(ui.h.app.settings_tab, SETTINGS_TAB_TIME_ISLAND);
+        assert!(ui.h.app.settings_search_focus.is_none(), "页名直达不触发行定位");
+        ui.type_query(label);
+        ui.result_with_page(label, page);
+        ui.click_result(label);
+        for _ in 0..3 { ui.frame(vec![]); }
+        assert!(ui.h.app.settings_search_focus.is_some_and(|f|
+            f.target == Target::TimeIsleShortcut && matches!(f.phase, Phase::Animate(_))));
+        ui.advance_focus_time(0.150);
+        let (plate, radius, clip) = ui.body_highlight(color).expect("快捷入口高亮");
+        assert!(clip.contains_rect(plate) && radius.sw == 10 && radius.se == 10);
+        for text in [label, description] {
+            assert!(ui.text(text, false).is_some_and(|center| plate.contains(center)), "{text}");
+        }
+        assert!(ui.text_where(crate::tr!("设置 ›", "Settings ›"), |pos| plate.contains(pos)).is_none());
+        assert_eq!(ui.h.app.settings_search, label);
+        assert_eq!(format!("{:?}", ui.h.app.settings), snapshot);
+        assert_eq!(std::fs::read(&path).ok(), stored);
+        assert_eq!(ui.h.app.pending.len(), pending);
+        assert_eq!(ui.h.app.page(), island_page);
+        ui.frame(vec![egui::Event::PointerGone]);
+        ui.capture(&format!("time-isle-shortcut-{suffix}.png"));
+        eprintln!("{suffix}: Shortcut plate {plate:?}, clip {clip:?}");
+
+        ui.h.app.settings.visible_pages[TIME_ISLAND_PAGE] = false;
+        ui.type_query(label);
+        ui.click_result(label);
+        for _ in 0..3 { ui.frame(vec![]); }
+        assert!(ui.h.app.settings_search_focus.is_some_and(|f|
+            f.target == Target::TimeIsleShortcut && matches!(f.phase, Phase::Animate(_))));
+        assert!(!ui.h.app.module_on(TIME_ISLAND_PAGE));
+        assert_eq!(ui.h.app.settings.time_island_shortcut, Some(FOCUS_PAGE));
+        assert_eq!(ui.h.app.pending.len(), pending);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn settings_search_shelf_api_targets_fields_without_using_private_values() {
+    use crate::app::SHELF_PAGE;
+    use crate::locale::Language::{Chinese, English};
+    use crate::settings_search_focus::{Phase, Target};
+    use crate::settings_theme::SettingsTheme::{Dark, Light};
+    let _guard = ENV_LOCK.lock().unwrap();
+    let values = ["https://settings-fixture-endpoint-81534.invalid/v1", "settings-fixture-model-81534",
+        "settings-fixture-key-81534"];
+    for (language, theme, size, suffix, color) in [
+        (Chinese, Light, [600, 450], "600-zh-light", egui::Color32::from_rgb(214,221,232)),
+        (English, Dark, [690, 560], "690-en-dark", egui::Color32::from_rgb(43,43,46)),
+    ] {
+        let mut ui = SettingsSearchUi::at_size(language, theme, size);
+        ui.h.app.settings.visible_pages[SHELF_PAGE] = true;
+        ui.h.app.shelf_api.set_search_test_draft(values[0], values[1], values[2]);
+        let path = crate::model::config_dir().join("settings.txt");
+        let pending = ui.h.app.pending.len();
+        let snapshot = format!("{:?}", ui.h.app.settings);
+        let stored = std::fs::read(&path).ok();
+        let page = crate::tr!("待办与置物", "Tasks & Shelf");
+        let cases = [
+            (crate::tr!("翻译", "Translate"), crate::tr!("服务地址", "API URL"), Target::ShelfApiUrl, "url"),
+            (crate::tr!("模型", "Model"), crate::tr!("模型", "Model"), Target::ShelfApiModel, "model"),
+            (crate::tr!("API 密钥", "API key"), crate::tr!("API 密钥", "API key"), Target::ShelfApiKey, "key"),
+        ];
+        for (query, label, target, field) in cases {
+            ui.type_query(query);
+            ui.result_with_page(label, page);
+            ui.click_result(label);
+            for _ in 0..3 { ui.frame(vec![]); }
+            assert_eq!(ui.h.app.settings_tab, 4, "应打开待办与置物");
+            assert!(ui.h.app.settings_search_focus.is_some_and(|f|
+                f.tab == 5 && f.target == target && matches!(f.phase, Phase::Animate(_))), "{label}");
+            ui.advance_focus_time(0.150);
+            let (plate, _, clip) = ui.body_highlight(color).expect("API 设置行高亮");
+            assert!(clip.contains_rect(plate));
+            for (_, other, _, _) in cases {
+                if let Some(center) = ui.text(other, false) {
+                    assert_eq!(plate.contains(center), other == label, "{label} → {other}");
+                } else {
+                    assert_ne!(other, label, "目标控件须在可见区域");
+                }
+            }
+            assert!(ui.ime.is_none(), "导航未激活输入框");
+            assert_eq!(ui.h.app.shelf_api.search_test_draft(), (values, false, None));
+            ui.frame(vec![egui::Event::PointerGone]);
+            ui.capture(&format!("shelf-api-{field}-{suffix}.png"));
+            eprintln!("{suffix}: {field} plate {plate:?}, clip {clip:?}");
+        }
+        for query in values {
+            ui.type_query(query);
+            assert!(ui.result(crate::tr!("未找到匹配的设置", "No matching settings")).is_some());
+        }
+        assert_eq!(format!("{:?}", ui.h.app.settings), snapshot);
+        assert_eq!(std::fs::read(&path).ok(), stored);
+        assert_eq!(ui.h.app.pending.len(), pending);
+        assert_eq!(ui.h.app.shelf_api.search_test_draft(), (values, false, None));
+    }
+}
+
 #[test]
 fn settings_search_term_matrix_reports_real_candidate_order() {
     use crate::locale::Language::{Chinese, English};
