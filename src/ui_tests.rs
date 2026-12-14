@@ -2007,6 +2007,10 @@ fn rand_id() -> u64 {
 }
 
 fn island_drag_frame(h:&mut H,bounds:crate::display_layout::Bounds,ppp:f32,pointer:Option<Pos2>,pressed:Option<bool>)->Rect {
+    island_drag_input(h,bounds,ppp,pointer,pressed.zip(pointer))
+}
+
+fn island_drag_input(h:&mut H,bounds:crate::display_layout::Bounds,ppp:f32,pointer:Option<Pos2>,button:Option<(bool,Pos2)>)->Rect {
     use crate::{display_layout,side_dock};
     let dock=h.app.settings.dock;
     let (width,height)=if dock.is_side(){(side_dock::SIDE_W,side_dock::SIDE_H)}else{(WIN_W,WIN_H)};
@@ -2015,8 +2019,13 @@ fn island_drag_frame(h:&mut H,bounds:crate::display_layout::Bounds,ppp:f32,point
         else{display_layout::horizontal_origin(bounds,dock,ppp,offset)}.unwrap();
     let screen=Rect::from_min_max(Pos2::new((bounds.left-x) as f32/ppp,(bounds.top-y) as f32/ppp),Pos2::new((bounds.right-x) as f32/ppp,(bounds.bottom-y) as f32/ppp));
     let cursor=pointer.map(|p|p+screen.min.to_vec2());
-    let mut events=cursor.map(|p|vec![egui::Event::PointerMoved(p)]).unwrap_or_default();
-    if let (Some(pos),Some(pressed))=(cursor,pressed){events.push(egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,pressed,modifiers:Default::default()});}
+    let mut events=Vec::new();
+    if let Some((pressed,p))=button {
+        let pos=p+screen.min.to_vec2();
+        events.push(egui::Event::PointerMoved(pos));
+        events.push(egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,pressed,modifiers:Default::default()});
+    }
+    if let Some(pos)=cursor.filter(|_|button.map(|(_,p)|p)!=pointer) {events.push(egui::Event::PointerMoved(pos));}
     h.t+=1.0/60.0;
     let env=Env{t:h.t,clock:"09:41:00".into(),today:"2026-10-28".into(),date:"10月28日 周三".into(),cursor,desktop_cursor:pointer.map(|p|(bounds.left+(p.x*ppp).round() as i32,bounds.top+(p.y*ppp).round() as i32)),screen:Some(screen),bt_ready:true,..Default::default()};
     let raw=egui::RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,Vec2::new(crate::app::CANVAS_W.max(width),height))),time:Some(h.t),events,focused:true,
@@ -2145,6 +2154,51 @@ fn island_position_drag_crosses_shared_edge_and_persists_target(){
         }
         assert_eq!((h.app.settings.display_id.as_str(),h.app.settings.dock,h.app.settings.island_offset),("B",Dock::Left,offset),"取消或拔屏应恢复整组原始位置");
     }
+}
+
+#[test]
+fn island_position_drag_short_moves_leave_the_start_on_wide_displays(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let bounds=crate::display_layout::Bounds{left:0,top:0,right:3840,bottom:2160};
+    for offset in [0,2,-35] {
+        let mut h=H::new();h.app.settings.island_offset=offset;
+        let start=island_drag_header(&mut h,bounds,1.0);
+        island_drag_frame(&mut h,bounds,1.0,Some(start),Some(true));
+        for _ in 0..12 {island_drag_frame(&mut h,bounds,1.0,Some(start),None);}
+        assert_eq!(h.app.settings.island_offset,offset);
+        let end=start+Vec2::new(16.0,0.0);
+        for _ in 0..20 {island_drag_frame(&mut h,bounds,1.0,Some(end),None);}
+        assert!(h.app.dragging_position());
+        assert_eq!(h.app.settings.island_offset,offset+1);
+        island_drag_frame(&mut h,bounds,1.0,Some(end),Some(false));
+        assert_eq!(crate::model::Settings::load().island_offset,offset+1);
+    }
+}
+
+#[test]
+fn island_position_drag_keeps_press_when_pointer_leaves_header_in_one_frame(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let bounds=crate::display_layout::Bounds{left:0,top:0,right:1920,bottom:1080};
+    let mut h=H::new();
+    let start=island_drag_header(&mut h,bounds,1.0);
+    let end=start+Vec2::new(180.0,50.0);
+    island_drag_input(&mut h,bounds,1.0,Some(end),Some((true,start)));
+    island_drag_frame(&mut h,bounds,1.0,Some(end),None);
+    assert!(h.app.dragging_position());
+    assert_eq!(h.app.settings.island_offset,25);
+}
+
+#[test]
+fn island_position_drag_does_not_capture_a_press_outside_the_header(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let bounds=crate::display_layout::Bounds{left:0,top:0,right:1920,bottom:1080};
+    let mut h=H::new();
+    let end=island_drag_header(&mut h,bounds,1.0);
+    let start=end+Vec2::new(180.0,0.0);
+    island_drag_input(&mut h,bounds,1.0,Some(end),Some((true,start)));
+    for _ in 0..12 {island_drag_frame(&mut h,bounds,1.0,Some(end),None);}
+    assert!(!h.app.dragging_position());
+    assert_eq!(h.app.settings.island_offset,0);
 }
 
 #[test]

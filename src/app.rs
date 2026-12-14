@@ -4185,16 +4185,21 @@ impl App {
                 let raw=if travel<=0.0 {0.0}else if switch {(position-length/2.0)/travel*limit}
                     else {drag.offset+(position-start)/travel*limit};
                 let raw=raw.clamp(-limit,limit);
-                // 居中和拖动前的位置有轻微吸附，窗口弹簧会把这一下「吸过去」。
-                // 居中带滞回：进入范围小、松开范围大；刚吸住时岛体轻轻一沉，像卡进了槽位。
-                let centered=raw.abs()<=if self.center_locked {CENTER_RELEASE}else{DRAG_MAGNET};
+                let original=Some(drag.original.1 as f32).filter(|_|self.dock()==drag.original.0 && self.settings.display_id==drag.original_display);
+                // 起点吸附最多 12 个逻辑点，避免宽屏上短拖被吞掉。靠近中线的起点也不能一按就跳到居中。
+                let start_range=DRAG_MAGNET.min(12.0*limit/travel.max(1.0));
+                let center_range=if self.center_locked {CENTER_RELEASE}else{DRAG_MAGNET};
+                let centered=raw.abs()<=match original {
+                    Some(0.0)=>start_range,
+                    Some(pos)=>center_range.min(pos.abs()/2.0),
+                    None=>center_range,
+                };
                 if centered && !self.center_locked {
                     self.center_lock_at=self.t;
                     self.drag_lift.vel-=2.8;
                 }
                 self.center_locked=centered;
-                let original=Some(drag.original.1 as f32).filter(|_|self.dock()==drag.original.0 && self.settings.display_id==drag.original_display);
-                let target=if centered {0.0}else{original.filter(|p|(raw-p).abs()<=DRAG_MAGNET).unwrap_or(raw)};
+                let target=if centered {0.0}else{original.filter(|p|(raw-p).abs()<=start_range).unwrap_or(raw)};
                 self.settings.island_offset=target.round() as i32;
                 let glide=self.drag_glide.get_or_insert_with(||anim::Spring::new(drag.offset,GLIDE_FOLLOW.0,GLIDE_FOLLOW.1));
                 glide.target=target;
@@ -4583,10 +4588,19 @@ impl App {
                         base.fill(local_cx-grip/2.0,7.5,grip,height,height,Color32::from_white_alpha((grip_in*60.0+press*60.0) as u8));
                     }
                     // 开始移动立即拿起；原地按住片刻也会拿起，先给反馈再移动。
-                    let held=response.is_pointer_button_down_on() && base.ui.input(|i|i.pointer.primary_down() && i.pointer.press_start_time().is_some_and(|at|i.time-at>=LIFT_HOLD));
-                    if response.is_pointer_button_down_on() {base.ui.ctx().request_repaint();}
-                    if response.drag_started_by(egui::PointerButton::Primary) || held {
-                        if let Some(start)=base.ui.input(|i|i.pointer.press_origin()) {self.start_position_drag(start,screen);}
+                    let down=response.is_pointer_button_down_on();
+                    if down {ctx.request_repaint();}
+                    // 按下和移出可能在同一帧，egui 此时按帧末位置命中。补判这种情况时才需要核对起点图层。
+                    let (origin,held,fast)=ctx.input(|i|{
+                        let pointer=&i.pointer;
+                        let held=down && pointer.press_start_time().is_some_and(|at|i.time-at>=LIFT_HOLD);
+                        let fast=pointer.primary_pressed() && !pointer.could_any_button_be_click();
+                        (pointer.press_origin().filter(|_|pointer.primary_down()),held,fast)
+                    });
+                    if let Some(start)=origin.filter(|pos|response.interact_rect.contains(*pos)) {
+                        if held || response.drag_started() || fast && ctx.layer_id_at(start)==Some(response.layer_id) {
+                            self.start_position_drag(start,screen);
+                        }
                     }
                 }
             }
