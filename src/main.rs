@@ -1025,10 +1025,9 @@ impl eframe::App for Shell {
                     daozai::follow_display::CursorWake::start(move||ctx.request_repaint())
                 });
             }
-            // 光标所在的屏幕；正被全屏程序占用、需要隐藏岛体的屏幕不接岛体。
+            // 光标所在的屏幕。被全屏程序占用的屏幕也接岛体，到了之后照常隐藏。
             let cursor_display=env.desktop_cursor.filter(|_|follow)
                 .and_then(|(x,y)|self.app.displays.iter().find(|d|(d.bounds.left..d.bounds.right).contains(&x)&&(d.bounds.top..d.bounds.bottom).contains(&y)))
-                .filter(|d|!daozai::system::fullscreen(false).is_some_and(|active|active.hides_island(&self.app.settings,Some(d.bounds),false)))
                 .map(|d|d.id.clone());
             self.app.set_cursor_display(cursor_display);
         }

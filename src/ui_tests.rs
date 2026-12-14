@@ -3506,8 +3506,29 @@ fn follow_cursor_leaves_a_display_hidden_by_fullscreen(){
     h.fullscreen=true;
     for _ in 0..30 {h.frame(vec![]);}
     h.app.set_cursor_display(Some("B".into()));
+    h.frame(vec![]);
+    assert_eq!(h.app.island_display_id(),"B","原屏被全屏程序隐藏时不等停留，下一帧就换到光标所在的屏幕");
+    h.fullscreen=false;
     for _ in 0..120 {h.frame(vec![]);}
-    assert_eq!(h.app.island_display_id(),"B","原屏被全屏程序隐藏时，光标停到其他屏幕后岛体应跟过去");
+    assert!(h.hit.height()>20.0,"到新屏后弹回原大小");
+}
+
+#[test]
+fn follow_cursor_does_not_flash_on_the_fullscreen_display_after_a_click_elsewhere(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.opaque_surface=true;
+    h.app.settings.display_id=crate::follow_display::FOLLOW_CURSOR.into();
+    h.app.set_cursor_display(Some("A".into()));
+    for _ in 0..60 {h.frame(vec![]);}
+    h.fullscreen=true;
+    for _ in 0..30 {h.frame(vec![]);}
+    // 在另一块屏幕上点一下：全屏程序失去前台和光标换屏落在同一帧。
+    h.fullscreen=false;
+    h.app.set_cursor_display(Some("B".into()));
+    h.frame(vec![]);
+    assert_eq!(h.app.island_display_id(),"B","上一帧还隐藏着，应直接换到光标所在的屏幕");
+    assert!(h.handoff_hidden,"这一帧窗口还在原屏，不能露出岛体");
 }
 
 #[test]

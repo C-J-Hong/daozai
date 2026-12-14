@@ -2627,22 +2627,25 @@ impl App {
         if self.follows_cursor() {self.follow.set_active(id);} else {self.settings.display_id=id;}
     }
 
-    /// 外壳每帧告知光标所在、且没有被全屏程序占用的屏幕。
+    /// 外壳每帧告知光标所在的屏幕。
     pub fn set_cursor_display(&mut self,id:Option<String>) {self.cursor_display=id;}
 
     /// 跟随鼠标：岛体空闲时按光标所在的屏幕换屏。返回下一次需要检查的等待时间。
-    fn tick_follow(&mut self,env:&Env)->Option<f64> {
+    /// `was_hidden` 是上一帧岛体是否被全屏程序隐藏。
+    fn tick_follow(&mut self,env:&Env,was_hidden:bool)->Option<f64> {
         if !self.follows_cursor() {
             self.follow=Default::default();
             return None;
         }
-        // 原屏被全屏程序隐藏时也可以离开，目标屏是否被全屏占用由外壳过滤。
+        // 在别的屏幕点一下就会让全屏程序失去前台，外壳同一帧便恢复显示原屏。
+        // 上一帧还隐藏着也按隐藏处理，岛体直接去新屏，不在原屏露一下再走。
+        let hidden=(env.fullscreen_hidden||was_hidden) && !env.screen_locked;
         let can_leave=!self.open && !self.hold_open && self.notice.is_none() && self.position_drag.is_none()
             && !self.drag_hot && !self.is_editing() && !env.screen_locked;
         let (bw,bh)=self.base_size();
         // 接近细线就开始淡出，不等弹簧完全停稳。
         let shrunk=(self.w.pos-bw).abs()<8.0 && (self.h.pos-bh).abs()<2.0;
-        self.follow.step(self.cursor_display.as_deref(),env.t,can_leave,shrunk)
+        self.follow.step(self.cursor_display.as_deref(),env.t,can_leave,shrunk,hidden)
     }
 
     /// 收起时的弹簧：换屏后弹回原大小时，胶囊回弹更明显，刘海贴着屏幕边缘收敛得更稳。
@@ -2812,7 +2815,7 @@ impl App {
             });
             self.toast_below = !self.open;
         }
-        self.fullscreen_hidden=env.fullscreen_hidden;
+        let was_hidden=std::mem::replace(&mut self.fullscreen_hidden,env.fullscreen_hidden);
         if env.fullscreen_hidden { ui.disable(); }
         self.quota_tick();
         self.weather_tick();
@@ -3187,7 +3190,7 @@ impl App {
             }
             want || self.open && (self.plugin_keyboard.is_some() || self.plugins.island_prompt_pending())
         };
-        if let Some(wait)=self.tick_follow(env) {ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));}
+        if let Some(wait)=self.tick_follow(env,was_hidden) {ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));}
         let alpha=self.follow.alpha(env.t);
         if alpha<1.0 {ui.multiply_opacity(alpha);}
         let want = want && !hotkey_closed && !self.follow.minimal();
