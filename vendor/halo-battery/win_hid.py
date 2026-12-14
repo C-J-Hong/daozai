@@ -17,6 +17,7 @@ INTERFACE = re.compile(r"&mi_([0-9a-f]{2})(?:&|#)", re.IGNORECASE)
 HIDP_STATUS_SUCCESS = 0x00110000
 V87_PRODUCTS = {"vxe v87", "vxe v87 rgb", "vxe v87 2.4g dongle", "vgn v87", "vgn v87 2.4g dongle"}
 MCHOSE_MOUSE_1018_NAMES = {
+    "mchose a7 v3": "迈从 A7 V3",
     "mchose a7 v3 ultra+": "迈从 A7 V3 Ultra+",
     "mchose a7 v3 pro": "迈从 A7 V3 Pro",
     "mchose k5 ultra": "迈从 K5 Ultra",
@@ -371,6 +372,15 @@ class WindowsHid:
                     vid_pid == (0x373B, 0x12E9) and usage in ((0xFF02, 2), (0xFF04, 2))
                     and io_lengths == (17, 17) and _report_pair_verified(dll, preparsed, 0x08, 17)
                 )
+                gladius_iv_verified = (
+                    vid_pid == (0x0B05, 0x1DBF) and interface == 3 and "&col03#" in path.casefold()
+                    and product == "rog gladius iv ace" and usage == (0xFF01, 1)
+                    and io_lengths == (64, 64) and _report_pair_verified(dll, preparsed, 3, 64)
+                )
+                p75_report_verified = (
+                    vid_pid == (0x36B0, 0x3002) and interface == 1 and usage == (0xFF60, 0x61)
+                    and io_lengths == (33, 33) and _report_pair_verified(dll, preparsed, 0, 33)
+                )
                 mchose_g98_report_verified = (
                     vid_pid == (0x41E4, 0x2004) and usage == (0xFF02, 2)
                     and io_lengths == (20, 20) and _report_pair_verified(dll, preparsed, 0x13, 20)
@@ -386,6 +396,8 @@ class WindowsHid:
                 "usage_page": caps.UsagePage,
                 "usage": caps.Usage,
                 "bus_type": 1,
+                "gladius_iv_verified": gladius_iv_verified,
+                "p75_report_verified": p75_report_verified,
                 "mc_report_verified": mc_report_verified,
                 "mchose_g98_report_verified": mchose_g98_report_verified,
                 "nuphy_wh80_verified": nuphy_wh80_verified,

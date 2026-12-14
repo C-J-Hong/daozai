@@ -156,7 +156,14 @@ fn receiver_snapshot_with_metadata(
                             _ => "迈从 2.4G 键盘接收器",
                         }
                     }
+                    "VID_3554&PID_FA09" if read_product() == "hi86 keyboard" => {
+                        "LEOBOG Hi86 键盘接收器"
+                    }
+                    "VID_3837&PID_3033" if read_product().trim_end_matches(" 2.4g") == "mchose k99 v3" => {
+                        "迈从 K99 V3 2.4G 接收器"
+                    }
                     "VID_3837&PID_1018" => match read_product().as_str() {
+                        "mchose a7 v3" => "迈从 A7 V3 2.4G 接收器",
                         "mchose a7 v3 ultra+" => "迈从 A7 V3 Ultra+ 2.4G 接收器",
                         "mchose a7 v3 pro" => "迈从 A7 V3 Pro 2.4G 接收器",
                         "mchose k5 ultra" => "迈从 K5 Ultra 2.4G 接收器",
@@ -1074,6 +1081,27 @@ mod tests {
         assert!(devices.iter().any(|device| device.name.contains("VK M5 PRO")));
         assert!(devices.iter().any(|device| device.name.contains("Flow 2")));
         assert!(devices.iter().all(|device| !device.id.ends_with("V9-DOCK")));
+    }
+
+    #[test]
+    fn wireless_mouse_and_keyboard_receivers_use_specific_identities() {
+        for (hardware, product, expected) in [
+            ("3554&PID_FA09", "Hi86 Keyboard", "LEOBOG Hi86"),
+            ("3554&PID_FA09", "2.4G Wireless Receiver", "CompX"),
+            ("3837&PID_1018", "MCHOSE A7 V3", "迈从 A7 V3"),
+            ("3837&PID_3033", "MCHOSE K99 V3 2.4G", "迈从 K99 V3"),
+            ("3837&PID_3033", "MCHOSE G75 V2 2.4G", "迈从 2.4G 键盘"),
+            ("36B0&PID_3002", "Wireless 2.4G Dongle", "36B0:3002"),
+            ("0B05&PID_1DBF", "ROG GLADIUS IV ACE", "ROG Gladius IV Ace"),
+            ("1532&PID_00B3", "", "雷蛇 HyperPolling"),
+            ("1532&PID_00C1", "", "雷蛇 Viper V3 Pro"),
+        ] {
+            let usb = format!(r"USB\VID_{hardware}\RADIO");
+            let devices = receiver_snapshot_with_product(None, [usb], |_| Some(product.into()));
+            assert_eq!(devices.len(), 1, "{hardware}");
+            assert!(devices[0].name.starts_with(expected), "{}", devices[0].name);
+            assert!(devices[0].battery.is_none());
+        }
     }
 
     #[test]
