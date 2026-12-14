@@ -559,6 +559,60 @@ fn merge_enhanced(
     Some(merged)
 }
 
+#[derive(Debug)]
+pub(crate) struct Candidate {
+    pub id: String,
+    pub usb: String,
+    pub name: String,
+    pub known: bool,
+    pub route: String,
+    pub hid: Vec<String>,
+}
+
+fn match_candidates(
+    instances: &[String],
+    devices: &[Device],
+    battery: &usb_battery::Poller,
+    enhancement: &Enhancement,
+) -> Vec<Candidate> {
+    let mut rows = Vec::new();
+    for instance in instances {
+        let id = format!("usb:{}", instance.to_ascii_uppercase());
+        let Some(receiver) = worker_receiver(&id) else { continue };
+        if !halo_worker::valid_receiver(&receiver) {
+            continue;
+        }
+        let known = devices.iter().find(|device| device.id == id);
+        let usages = usb_hid::interface_usages(instance);
+        if known.is_none() && !usages.iter().any(|&(_, page, usage)| {
+            page == 1 && matches!(usage, 2 | 4..=7) || page >= 0xff00
+        }) {
+            continue;
+        }
+        let hid = usages.iter().take(16).map(|(interface, page, usage)| {
+            let mi = interface.map_or_else(|| "--".to_owned(), |mi| format!("{mi:02X}"));
+            format!("{mi}-{page:04X}-{usage:04X}")
+        }).collect();
+        let route = if let Some(protocol) = battery.protocol(&id) {
+            format!("{protocol:?}")
+        } else if enhancement.targets.contains(&receiver) {
+            "Halo".into()
+        } else {
+            "None".into()
+        };
+        let name = known.map(|device| device.name.clone())
+            .or_else(|| usb_product_name(instance))
+            .unwrap_or_else(|| "USB HID".into());
+        rows.push(Candidate {
+            id, name, known: known.is_some(), route, hid,
+            usb: format!("{:04X}:{:04X}", receiver.vid, receiver.pid),
+        });
+    }
+    rows.sort_by(|a,b| (!a.known, &a.id).cmp(&(!b.known, &b.id)));
+    rows.dedup_by(|a,b| a.id == b.id);
+    rows
+}
+
 fn run_scans(
     tx: SyncSender<Vec<Device>>,
     stop: Arc<AtomicBool>,
@@ -587,7 +641,8 @@ fn run_scans(
             (Some(selected), Some(active)) => !Arc::ptr_eq(selected, active),
             _ => selected.is_some() != active.is_some(),
         };
-        if now >= next_scan || changed || enhancement.executable != enhanced_executable {
+        let request = store.take_match_request();
+        if request.is_some() || now >= next_scan || changed || enhancement.executable != enhanced_executable {
             active = selected;
             let found = scan();
             let scanned = found.is_some();
@@ -647,6 +702,13 @@ fn run_scans(
                     reassigned,
                     now,
                 );
+                if let (Some(reply), true, Some(ids)) = (request, scanned, &instances) {
+                    battery.refresh(now);
+                    if let Some(worker) = &enhancement.worker {
+                        worker.refresh();
+                    }
+                    let _ = reply.send(match_candidates(ids, devices, &battery, &enhancement));
+                }
             }
             next_scan = now + scan_interval;
         }
@@ -887,6 +949,35 @@ mod tests {
                 .unwrap();
             assert_eq!(Some(device.name.as_str()), row["name"].as_str());
         }
+    }
+
+    #[test]
+    #[cfg(feature="sdk-js")]
+    fn smart_match_scanner_skips_child_interfaces_and_rejects_cached_enumeration() {
+        let store = Store::default();
+        let first = store.request_match();
+        let (tx, rx) = mpsc::sync_channel(1);
+        let (_events, changes) = mpsc::sync_channel(1);
+        let stop = Arc::new(AtomicBool::new(false));
+        let service = crate::bt::Service {rx,stop:stop.clone(),airpods_active:None};
+        let worker_store = store.clone();
+        let worker = std::thread::spawn(move || {
+            let done = AtomicBool::new(false);
+            run_scans(tx,stop,worker_store,||{},changes,Duration::from_secs(60),
+                || (!done.swap(true,Ordering::Relaxed)).then(||
+                    vec![r"USB\VID_046D&PID_C548\EXAMPLE".into(),
+                         r"usb\vid_046d&pid_c548\example".into(),
+                         r"USB\VID_046D&PID_C548&MI_01\HID".into()]),
+                |_|None);
+        });
+        let rows = first.recv_timeout(Duration::from_secs(4)).unwrap();
+        assert_eq!(rows.len(),1);
+        assert!(rows[0].known);
+        assert_eq!(rows[0].usb,"046D:C548");
+        let second=store.request_match();
+        assert!(matches!(second.recv_timeout(Duration::from_secs(4)),Err(mpsc::RecvTimeoutError::Disconnected)));
+        drop(service);
+        worker.join().unwrap();
     }
 
     #[test]

@@ -709,6 +709,37 @@ fn wireless_compat_settings_follow_install_and_switch() {
         }
     };
     check(&mut h,wireless,None);
+    let action=|h:&mut H,label:&str|{
+        let pos=h.shapes.iter().find_map(|s|match &s.shape{
+            egui::Shape::Text(t) if t.galley.text()==label=>Some(t.visual_bounding_rect().center()),
+            _=>None,
+        }).unwrap_or_else(||panic!("操作入口缺失 {label}"));
+        click(h,pos);
+        for _ in 0..3 {frame(h,wireless);}
+    };
+    action(&mut h,"一键智能适配");
+    let id=r"usb:USB\VID_3837&PID_3033\PRIVATE".to_owned();
+    h.app.wireless_compat_store().take_match_request().unwrap().send(vec![
+        crate::bt::Candidate{id:id.clone(),usb:"3837:3033".into(),name:"迈从 K99 V3".into(),
+            known:true,route:"Halo".into(),hid:vec!["02-FF31-0074".into()]},
+        crate::bt::Candidate{id:"usb:OTHER".into(),usb:"1532:00B3".into(),name:"Razer HyperPolling".into(),
+            known:true,route:"None".into(),hid:vec![]},
+    ]).unwrap();
+    h.app.wireless_devices=vec![Device{id:format!("{id}#mouse"),..powered_receiver_fixture()}];
+    for _ in 0..3 {frame(&mut h,wireless);}
+    assert!(texts(&h).iter().any(|s|s.contains("已识别 2 个接收器 · 1 个读到电量")));
+    save_preview(&h,"wireless-smart-match.png");
+    action(&mut h,"核对电量");
+    action(&mut h,"电量不准");
+    assert!(texts(&h).iter().any(|s|s=="公开反馈预览"));
+    assert!(!texts(&h).iter().any(|s|s.contains("PRIVATE")));
+    save_preview(&h,"wireless-smart-feedback.png");
+    action(&mut h,"电量正确，记在本机");
+    assert!(texts(&h).iter().any(|s|s.contains("曾核对 · 迈从 K99 V3")));
+    action(&mut h,"电量不准");
+    assert!(!texts(&h).iter().any(|s|s.contains("曾核对 · 迈从 K99 V3")));
+    action(&mut h,"收起");
+    h.app.wireless_devices.clear();
     h.app.plugins.test_market_install_wireless_compat().unwrap();
     let store=h.app.wireless_compat_store();
     assert!(store.package().is_none(),"安装后的插件默认停用");

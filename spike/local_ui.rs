@@ -634,7 +634,7 @@ fn path_button(ui: &mut egui::Ui, text: &str, warn: bool, tip: &str) -> bool {
 }
 
 #[cfg(windows)]
-fn market_button(ui: &egui::Ui, text: &str) -> egui::Button<'static> {
+pub(super) fn market_button(ui: &egui::Ui, text: &str) -> egui::Button<'static> {
     egui::Button::new(egui::RichText::new(text).color(Color32::WHITE))
         .fill(plugin_accent(ui))
         .corner_radius(6.0)
@@ -924,7 +924,9 @@ impl LocalPlugins {
         ui: &mut egui::Ui,
         enhancement: &crate::bt::halo_component::Component,
         wireless_on: bool,
+        devices: &[crate::bt::Device],
     ) {
+        self.smart_match_settings(ui, wireless_on, devices, enhancement);
         let Some(record) = self
             .records
             .get(WIRELESS_PLUGIN_ID)
