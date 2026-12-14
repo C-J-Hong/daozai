@@ -290,6 +290,8 @@ impl Shell {
         #[cfg(all(windows, feature = "sdk-material"))]
         let material_debug = daozai::material::debug_requested();
         app.render_compat_running=running_compat;
+        // 跟随鼠标时第一帧就按光标所在的屏幕定位，屏幕列表要在第一帧之前就绪。
+        #[cfg(windows)] {app.displays=daozai::display_layout::connected();}
         #[cfg(feature="record")] let quota_demo=std::env::var("DAOZAI_QUOTA_DEMO").is_ok();
         #[cfg(not(feature="record"))] let quota_demo=false;
         diagnostics::startup("迁移配置");
@@ -701,7 +703,7 @@ impl eframe::App for Shell {
         let guarded=daozai::resources::GUARD.tripped();
         #[cfg(windows)]
         if let Some(state)=_frame.wgpu_render_state() {
-            if let Some(reason)=self.renderer_watch.check(state,guarded) {
+            if let Some(reason)=self.renderer_watch.check(state,guarded,&self.app.settings.display_id) {
                 diagnostics::note_renderer_restart(&reason);
                 self.restart_app();
             }
@@ -739,6 +741,22 @@ impl eframe::App for Shell {
         if display_changed {
             daozai::display_layout::invalidate_refresh_rates();
             self.placement_at=PollClock::default();
+        }
+        #[cfg(windows)]
+        {
+            let follow=self.app.follows_cursor();
+            if follow!=self.cursor_wake.is_some() {
+                self.cursor_wake=follow.then(||{
+                    let ctx=ctx.clone();
+                    daozai::follow_display::CursorWake::start(move||ctx.request_repaint())
+                });
+            }
+            // 光标所在的屏幕，在定位窗口之前告知，刚启动时窗口直接放到这块屏幕。
+            // 被全屏程序占用的屏幕也接岛体，到了之后照常隐藏。
+            let cursor_display=follow.then(desktop_cursor).flatten()
+                .and_then(|(x,y)|self.app.displays.iter().find(|d|(d.bounds.left..d.bounds.right).contains(&x)&&(d.bounds.top..d.bounds.bottom).contains(&y)))
+                .map(|d|d.id.clone());
+            self.app.set_cursor_display(cursor_display);
         }
         #[cfg(windows)]
         let placement_key=(self.app.island_display_id().to_owned(),(offset*10000.0).round() as i32,self.app.settings.dock,self.app.settings.avoids_top_bar(),shift);
@@ -1016,21 +1034,6 @@ impl eframe::App for Shell {
             while let Some(ev)=self.quota.try_recv(self.app.quota_config()){self.app.quota_event(ev);}
         }
         mark!("邮件日程额度");
-        #[cfg(windows)]
-        {
-            let follow=self.app.follows_cursor();
-            if follow!=self.cursor_wake.is_some() {
-                self.cursor_wake=follow.then(||{
-                    let ctx=ctx.clone();
-                    daozai::follow_display::CursorWake::start(move||ctx.request_repaint())
-                });
-            }
-            // 光标所在的屏幕。被全屏程序占用的屏幕也接岛体，到了之后照常隐藏。
-            let cursor_display=env.desktop_cursor.filter(|_|follow)
-                .and_then(|(x,y)|self.app.displays.iter().find(|d|(d.bounds.left..d.bounds.right).contains(&x)&&(d.bounds.top..d.bounds.bottom).contains(&y)))
-                .map(|d|d.id.clone());
-            self.app.set_cursor_display(cursor_display);
-        }
         let mut out = None;
         let pre_cost=frame_start.elapsed();
         let pre_parts={let mut last=Duration::ZERO;marks.iter().filter_map(|(name,at)|{let part=at.saturating_sub(last);last=*at;(part>=Duration::from_micros(500)).then(||format!("{name} {:.1}",part.as_secs_f64()*1000.0))}).collect::<Vec<_>>().join("、")};
@@ -1867,7 +1870,7 @@ struct RendererWatch {
 #[cfg(windows)]
 impl RendererWatch {
     fn new()->Self {
-        Self { startup_monitor: graphics::island_monitor(), ..Self::default() }
+        Self { startup_monitor: graphics::island_monitor(&daozai::model::Settings::load().display_id), ..Self::default() }
     }
 
     fn monitor_mismatch(&mut self,island:isize,owns_display:bool,other_adapter:bool)->bool {
@@ -1885,8 +1888,8 @@ impl RendererWatch {
         count>=2
     }
 
-    /// 返回需要重启的原因。每个进程最多触发一次。
-    fn check(&mut self,state:&eframe::egui_wgpu::RenderState,guarded:bool)->Option<String> {
+    /// 返回需要重启的原因。每个进程最多触发一次。`display_id` 是设置里选的屏幕。
+    fn check(&mut self,state:&eframe::egui_wgpu::RenderState,guarded:bool,display_id:&str)->Option<String> {
         if self.done || !daozai::renderer::compat_dx12() {return None;}
         // 资源保护已熔断且内存严重超标：DX12 在这台电脑上内存失控（#351），下次启动改用 Vulkan。
         if guarded {
@@ -1898,7 +1901,12 @@ impl RendererWatch {
         }
         if !self.checked.ready(Duration::from_secs(5)) {return None;}
         self.checked=PollClock::now();
-        let Some(island)=graphics::island_monitor() else {
+        // 跟随鼠标时岛体经常换屏，不为某一块屏幕重启换显卡，沿用启动时按光标所在屏幕选的显卡。
+        if display_id==daozai::follow_display::FOLLOW_CURSOR {
+            self.mismatch=None;
+            return None;
+        }
+        let Some(island)=graphics::island_monitor(display_id) else {
             self.mismatch=None;
             return None;
         };

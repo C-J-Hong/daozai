@@ -3532,6 +3532,40 @@ fn follow_cursor_does_not_flash_on_the_fullscreen_display_after_a_click_elsewher
 }
 
 #[test]
+fn follow_cursor_starts_from_the_display_the_island_is_on(){
+    use crate::display_layout::{Bounds,Display};
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let a=Bounds{left:0,top:0,right:1920,bottom:1080};
+    let b=Bounds{left:1920,top:0,right:3840,bottom:1080};
+    let mut h=H::new();
+    h.app.displays=vec![
+        Display{id:"A".into(),label:"左屏".into(),bounds:a,work:a,auto_bottom:0,primary:true,dpi:96,refresh_millihertz:60_000},
+        Display{id:"B".into(),label:"右屏".into(),bounds:b,work:b,auto_bottom:0,primary:false,dpi:96,refresh_millihertz:60_000},
+    ];
+    h.app.settings.display_id="B".into();
+    for _ in 0..10 {h.frame(vec![]);}
+    // 外壳在推进跟随状态之前定位窗口，切换后的第一帧就要知道岛体在哪块屏幕。
+    h.app.settings.display_id=crate::follow_display::FOLLOW_CURSOR.into();
+    h.app.set_cursor_display(Some("A".into()));
+    assert_eq!(h.app.island_display_id(),"B","切到跟随鼠标时从岛体所在的屏幕出发，不先回主屏");
+    for _ in 0..24 {h.frame(vec![]);}
+    assert_eq!(h.app.island_display_id(),"B","光标在别的屏幕时照常等停留");
+    for _ in 0..120 {h.frame(vec![]);}
+    assert_eq!(h.app.island_display_id(),"A","停留够后换到光标所在的屏幕");
+}
+
+#[test]
+fn follow_cursor_places_the_first_frame_on_the_cursor_display(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.app.settings.display_id=crate::follow_display::FOLLOW_CURSOR.into();
+    h.app.set_cursor_display(Some("B".into()));
+    assert_eq!(h.app.island_display_id(),"B","启动时还没推进跟随状态，先按光标所在的屏幕定位");
+    h.frame(vec![]);
+    assert_eq!(h.app.island_display_id(),"B");
+}
+
+#[test]
 fn browser_minimal_preserves_preferences_and_restores_the_previous_mode(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
     h.app.settings.pet=true;h.app.settings.minimal=false;h.browser_at_top=Some(true);

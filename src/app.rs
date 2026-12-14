@@ -2619,8 +2619,9 @@ impl App {
     pub fn follows_cursor(&self)->bool {self.settings.display_id==crate::follow_display::FOLLOW_CURSOR}
 
     /// 岛体当前所在屏幕的 ID：跟随鼠标时是换屏后的屏幕，否则是设置里选的屏幕。
+    /// 外壳先定位窗口再推进跟随状态，刚启动还没有岛体所在的屏幕时先按光标所在的屏幕放。
     pub fn island_display_id(&self)->&str {
-        if self.follows_cursor() {self.follow.active().unwrap_or("")} else {&self.settings.display_id}
+        if self.follows_cursor() {self.follow.active().or(self.cursor_display.as_deref()).unwrap_or("")} else {&self.settings.display_id}
     }
 
     fn set_island_display(&mut self,id:String) {
@@ -2634,7 +2635,13 @@ impl App {
     /// `was_hidden` 是上一帧岛体是否被全屏程序隐藏。
     fn tick_follow(&mut self,env:&Env,was_hidden:bool)->Option<f64> {
         if !self.follows_cursor() {
-            self.follow=Default::default();
+            // 记住岛体现在所在的屏幕，切到跟随鼠标时从这里出发，不先跳回主屏。
+            let here=crate::display_layout::selected(&self.displays,&self.settings.display_id).map(|d|d.id.as_str());
+            if self.follow.active()!=here || self.follow.minimal() || self.follow.growing(env.t) {
+                let here=here.map(str::to_owned);
+                self.follow=Default::default();
+                if let Some(id)=here {self.follow.set_active(id);}
+            }
             return None;
         }
         // 在别的屏幕点一下就会让全屏程序失去前台，外壳同一帧便恢复显示原屏。
