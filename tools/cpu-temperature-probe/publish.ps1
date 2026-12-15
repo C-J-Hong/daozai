@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$OutputDirectory)
+﻿param([Parameter(Mandatory)][string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
 $project = Join-Path $PSScriptRoot 'CpuTemperatureProbe.csproj'
 $options = @('-r', 'win-x64', '-p:SelfContained=true', '-p:PublishSingleFile=true')
