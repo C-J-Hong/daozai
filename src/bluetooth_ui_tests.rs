@@ -745,6 +745,7 @@ fn wireless_compat_settings_follow_install_and_switch() {
     assert!(store.package().is_none(),"安装后的插件默认停用");
     check(&mut h,wireless,Some("无线设备兼容包 v1.0.1"));
     assert!(texts(&h).iter().any(|s|s=="电量增强 · 未安装"));
+    assert!(texts(&h).iter().any(|s|s.contains("首次开启需联网下载")));
     let enhancement_pos=frame(&mut h,wireless).1.expect("兼容包应显示电量增强开关");
     click(&mut h,enhancement_pos);
     assert!(!h.app.wireless_enhancement.status().enabled,"兼容包停用时不能开启增强");
@@ -797,6 +798,26 @@ fn wireless_compat_settings_follow_install_and_switch() {
     check_receiver(&h,"罗技 Nano 接收器","046D:C542",false);
     check_receiver(&h,"VXE 蜻蜓 R1 无线接收器","373B:10C9",false);
     check_receiver(&h,"前行者 X23 Pro 无线接收器","04F3:026F",false);
+
+    // 兼容包先被卸载、组件被隔离时，仍应允许清理残留凭据。
+    let dir=std::env::temp_dir().join(format!("daozai-wireless-ui-{}",std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let receipt=dir.join("component.json");
+    std::fs::write(&receipt,b"{}").unwrap();
+    h.app.wireless_enhancement=crate::bt::halo_component::Component::load(dir.clone());
+    for _ in 0..100 {
+        if !h.app.wireless_enhancement.status().busy {break;}
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    check(&mut h,wireless,None);
+    action(&mut h,"卸载电量增强");
+    for _ in 0..16 {frame(&mut h,wireless);}
+    assert!(receipt.exists());
+    save_preview(&h,"wireless-remove.png");
+    action(&mut h,"确认卸载");
+    assert!(!receipt.exists());
+    assert!(!h.app.wireless_enhancement.status().has_cache);
+    std::fs::remove_dir(dir).unwrap();
 }
 
 #[test]
