@@ -18,6 +18,10 @@ class RazerIdentityTests(unittest.TestCase):
                 patch.object(razer.RazerProvider, "_poll_v3", return_value=reading):
             return razer.RazerProvider().poll()
 
+    def test_hyperpolling_only_confirms_mouse_on_battery_reply(self):
+        mouse, = self.poll(0x00B3, (razer.STATUS_OK, 68, False))
+        self.assertEqual((mouse.name, mouse.kind, mouse.level), ("Razer HyperPolling Dongle", "mouse", 68))
+
     def test_viper_reading_includes_mouse_type(self):
         mouse, = self.poll(0x00E6, (razer.STATUS_OK, 70, False))
         self.assertEqual((mouse.name, mouse.kind, mouse.level), ("Razer Viper V4 Pro", "mouse", 70))

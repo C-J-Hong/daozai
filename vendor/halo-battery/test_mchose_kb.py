@@ -60,6 +60,30 @@ class MchoseKeyboardTests(unittest.TestCase):
             self.assertEqual(cached.level, 57)
             read.assert_called_once()
 
+    def test_k99_uses_ff31_when_generic_collection_rejects_write(self):
+        row = dict(product_id=0x3033, product_string="MCHOSE K99 V3 2.4G")
+        rows = [dict(row, usage_page=1, usage=0, path=b"generic"),
+                dict(row, usage_page=0xFF31, usage=0x74, path=b"mi02"),
+                dict(row, usage_page=0xFF70, usage=0x71, path=b"mi03")]
+        reply = bytearray(64)
+        reply[:5] = bytes.fromhex("aa 05 00 8b 38")
+        reply[40] = 83
+        generic, alt = Mock(), Mock()
+        generic.write.return_value = -1
+        alt.write.return_value = 65
+        alt.read.side_effect = [bytes(64), bytes(reply)]
+        provider = mchose_k99.MchoseK99Provider(Mock())
+        with patch.object(mchose_k99.hidlist, "enumerate", return_value=rows), \
+                patch.object(mchose_k99, "hid", Mock()) as hid:
+            hid.device.side_effect = [generic, alt]
+            result, = provider.poll()
+            self.assertEqual((result.level, result.charging), (83, False))
+            generic.open_path.assert_called_once_with(b"generic")
+            alt.open_path.assert_called_once_with(b"mi02")
+            alt.write.assert_called_once_with(bytes.fromhex("00 55 05 00 38 38") + bytes(59))
+            reply[3] ^= 1
+            self.assertIsNone(mchose_k99.parse_reply(reply))
+
     def test_shared_glw_receiver_names_an_idle_keyboard_from_its_own_descriptor(self):
         for product, expected in (("MCHOSE G75 V2 2.4G", "迈从 G75 V2"), ("MCHOSE K99 V3 2.4G", "MCHOSE K99 V3"),
                                   ("2.4G Receiver", "迈从 2.4G 键盘")):

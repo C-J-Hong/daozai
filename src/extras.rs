@@ -2703,7 +2703,7 @@ impl App {
                     SETTINGS_TAB_WIRELESS=>{
                         let on=self.settings_feature_header(ui,crate::app::BLUETOOTH_PAGE,crate::tr!("查看蓝牙电量和 2.4G 接收器状态", "Bluetooth battery levels and 2.4 GHz receiver status"),|_,_|{});
                         #[cfg(all(windows,feature="sdk-js"))]
-                        self.plugins.wireless_settings(ui, &self.wireless_enhancement, on);
+                        self.plugins.wireless_settings(ui, &self.wireless_enhancement, on, &self.wireless_devices);
                         ui.add_enabled_ui(on,|ui|{
                             settings_label(ui,crate::tr!("岛上常驻", "Always on the Island"));
                             settings_card(ui,|ui|{

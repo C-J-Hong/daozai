@@ -221,6 +221,18 @@ impl Worker {
         self.shared.changed.notify_all();
     }
 
+    /// 让轮询线程提前读取，保留上次快照，避免重扫时岛上电量闪空。
+    pub(super) fn refresh(&self) {
+        let mut state = self.shared.state();
+        if let Some(targets) = &state.targets {
+            state.targets = Some(Arc::new(Targets {
+                generation: targets.generation,
+                receivers: targets.receivers.clone(),
+            }));
+            self.shared.changed.notify_all();
+        }
+    }
+
     pub(super) fn snapshot(&self, now: Instant) -> Option<Arc<Snapshot>> {
         let state = self.shared.state();
         let latest = state.latest.as_ref()?;
@@ -234,7 +246,7 @@ impl Drop for Worker {
     }
 }
 
-fn valid_receiver(receiver: &Receiver) -> bool {
+pub(super) fn valid_receiver(receiver: &Receiver) -> bool {
     let hardware = format!(r"USB\VID_{:04X}&PID_{:04X}\", receiver.vid, receiver.pid);
     let Some(instance) = receiver.usb_instance.strip_prefix(&hardware) else {
         return false;

@@ -69,6 +69,9 @@ mod package_data;
 #[cfg(windows)]
 #[path = "plugin_storage_backup.rs"]
 mod storage_backup;
+#[cfg(windows)]
+#[path = "wireless_match.rs"]
+mod wireless_match;
 #[path = "local_ui.rs"]
 mod ui;
 pub(crate) use ui::{plugin_setting_switch_row, plugin_tag, sidebar_plugin_tag, SettingsNavigation};
@@ -1584,6 +1587,8 @@ pub struct LocalPlugins {
     #[cfg(windows)]
     wireless: crate::bt::compat::Store,
     #[cfg(windows)]
+    smart_match: wireless_match::Session,
+    #[cfg(windows)]
     market_catalog: Option<std::sync::Arc<market::Catalog>>,
     #[cfg(windows)]
     official_market: market_state::OfficialMarket,
@@ -1644,6 +1649,8 @@ impl LocalPlugins {
             pinned: pinned::PinnedState::open(&dir),
             #[cfg(windows)]
             wireless: Default::default(),
+            #[cfg(windows)]
+            smart_match: Default::default(),
             #[cfg(windows)]
             market_catalog: None,
             #[cfg(windows)]

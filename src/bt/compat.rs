@@ -206,9 +206,25 @@ fn valid_text(text: &str, max: usize) -> bool {
 pub struct Store(
     Arc<Mutex<Option<Arc<Package>>>>,
     #[cfg(windows)] Option<super::halo_component::Component>,
+    #[cfg(windows)] Arc<Mutex<Option<MatchRequest>>>,
 );
 
+#[cfg(windows)]
+type MatchRequest = std::sync::mpsc::Sender<Vec<super::Candidate>>;
+
 impl Store {
+    #[cfg(all(windows, feature = "sdk-js"))]
+    pub(crate) fn request_match(&self) -> std::sync::mpsc::Receiver<Vec<super::Candidate>> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        *self.2.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
+        rx
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn take_match_request(&self) -> Option<MatchRequest> {
+        self.2.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+
     #[cfg(windows)]
     pub(crate) fn with_component(mut self, component: super::halo_component::Component) -> Self {
         self.1 = Some(component);
