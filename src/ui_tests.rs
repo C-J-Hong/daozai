@@ -1016,6 +1016,10 @@ fn resized_font_atlases_stop_reuploading_and_release_unused_sizes(){
             let textures=ctx.tex_manager();let textures=textures.read();
             let fonts=textures.allocated().filter(|(_,meta)|meta.name.starts_with("egui_font_texture")).count();
             assert!(fonts<=if settings&&ppp!=1.0{2}else{1},"旧倍率的字体贴图应释放：{fonts}");
+            if !settings && ppp>=3.0 {
+                let bytes:usize=textures.allocated().filter(|(_,meta)|meta.name.starts_with("egui_font_texture")).map(|(_,meta)|meta.bytes_used()).sum();
+                assert!(bytes<=1024*1024,"单行文字不应预载整套高分辨率字形：{bytes} 字节");
+            }
         }
     }
 }
