@@ -14249,7 +14249,9 @@ fn touch_tap_expands_first_page_from_page_management() {
     h.frame(vec![]);
     assert_eq!(h.app.page(), 0);
     assert!(!h.app.open);
-    let pill = h.hit.center();
+    // 避开顶部时间区域（新逻辑中点击时间区域会打开时光岛），点击岛体其它位置仍进入第一个页面。
+    let hit = h.hit;
+    let pill = Pos2::new(hit.left() + 8.0, hit.center().y);
     touch_tap(&mut h, 1, pill);
     assert!(h.app.open, "点击岛仔应展开");
     assert_eq!(h.app.page(), 5, "默认点击展开应进入页面管理中的第一个页面");
@@ -14266,7 +14268,7 @@ fn touch_tap_expands_first_page_from_page_management() {
     touch_tick(&mut h, vec![touch_event(3, End, panel - egui::vec2(0.0, 30.0))]);
     assert!(!h.app.open, "上滑应收回岛仔");
     for _ in 0..40 { h.cursor = None; h.frame(vec![]); }
-    let pill = h.hit.center();
+    let pill = Pos2::new(h.hit.left() + 8.0, h.hit.center().y);
     touch_tap(&mut h, 4, pill);
     assert!(h.app.open && h.app.page() == 5, "再次点击展开仍应回到第一个页面");
 
@@ -14276,7 +14278,8 @@ fn touch_tap_expands_first_page_from_page_management() {
     h.app.settings.visible_pages[5] = false;
     h.frame(vec![]);
     assert_eq!(h.app.page(), 0);
-    let pill = h.hit.center();
+    let hit = h.hit;
+    let pill = Pos2::new(hit.left() + 8.0, hit.center().y);
     touch_tap(&mut h, 5, pill);
     assert!(h.app.open);
     assert_eq!(h.app.page(), 2, "应跳过已关闭的页面并打开首个可用页面");
@@ -14361,4 +14364,161 @@ fn touch_fullscreen_hidden_tap_reveal_swipe_up_collapse_stays_hidden_and_blank_t
     assert!(!h.app.open && !h.app.touch_revealed(), "全屏唤出后上滑应收起");
     for _ in 0..50 { h.cursor = Some(pill); h.frame(vec![]); }
     assert!(!h.app.open, "全屏隐藏状态上滑收起后不得再次弹出");
+}
+
+#[test]
+fn click_or_tap_time_area_opens_time_island_with_first_page_fallback() {
+    use crate::app::{MAIL_PAGE, TIME_ISLAND_PAGE};
+    use egui::TouchPhase::*;
+    let order = [5, 2, 0, 1, 3, 4, 6, 7, 8, 11, 9, 10];
+
+    // 1. 收起状态触摸轻点顶部时间区域：开启时光岛时直接打开时光岛。
+    let mut h = H::new();
+    h.app.settings.page_order = order;
+    h.app.set_page_visible(TIME_ISLAND_PAGE, true);
+    h.frame(vec![]);
+    let time = h.ctx.read_response(egui::Id::new(("card", true, "header-time")))
+        .expect("收起状态应提供时间区域点击入口").rect;
+    assert!(time.is_positive(), "时间区域命中区应有效：{time:?}");
+    touch_tap(&mut h, 1, time.center());
+    assert!(h.app.open, "点击时间区域应展开岛仔");
+    assert_eq!(h.app.page(), TIME_ISLAND_PAGE, "点击时间区域应打开时光岛");
+    for _ in 0..40 { h.cursor = None; h.frame(vec![]); }
+    assert!(h.app.open && h.app.page() == TIME_ISLAND_PAGE, "展开后应停留在时光岛");
+
+    // 2. Windows 触摸同时提升为指针事件时，同样只打开时光岛，不落到第一个页面。
+    let mut h = H::new();
+    h.app.settings.page_order = order;
+    h.frame(vec![]);
+    let time = h.ctx.read_response(egui::Id::new(("card", true, "header-time"))).unwrap().rect;
+    let pos = time.center();
+    touch_tick(&mut h, vec![
+        touch_event(1, Start, pos),
+        egui::Event::PointerMoved(pos),
+        egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() },
+    ]);
+    assert!(!h.app.open, "仅按下时间区域不展开");
+    touch_tick(&mut h, vec![
+        touch_event(1, End, pos),
+        egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() },
+    ]);
+    assert!(h.app.open && h.app.page() == TIME_ISLAND_PAGE, "触摸提升指针点击时间区域应打开时光岛");
+
+    // 3. 鼠标点击时间区域同样打开时光岛。
+    let mut h = H::new();
+    h.app.settings.page_order = order;
+    h.frame(vec![]);
+    let time = h.ctx.read_response(egui::Id::new(("card", true, "header-time"))).unwrap().rect;
+    h.click(time.center());
+    assert!(h.app.open && h.app.page() == TIME_ISLAND_PAGE, "鼠标点击时间区域应打开时光岛");
+
+    // 4. 时光岛模块关闭时，点击时间区域仍打开页面管理中的第一个可用页面，而不是弹出页面设置。
+    let mut h = H::new();
+    h.app.settings.page_order = order;
+    h.app.set_page_visible(TIME_ISLAND_PAGE, false);
+    h.frame(vec![]);
+    let time = h.ctx.read_response(egui::Id::new(("card", true, "header-time"))).unwrap().rect;
+    touch_tap(&mut h, 2, time.center());
+    assert!(h.app.open, "未安装时光岛时点击时间区域仍应展开岛仔");
+    assert_eq!(h.app.page(), MAIL_PAGE, "未安装时光岛时应打开页面管理中的第一个可用页面");
+    assert!(!h.app.settings_open, "未安装时光岛时不应跳去设置窗口");
+
+    // 5. 开启时光岛时，点击时间区域之外的岛体仍保持原有逻辑：打开第一个页面。
+    let mut h = H::new();
+    h.app.settings.page_order = order;
+    h.app.set_page_visible(TIME_ISLAND_PAGE, true);
+    h.frame(vec![]);
+    let time = h.ctx.read_response(egui::Id::new(("card", true, "header-time"))).unwrap().rect;
+    let outside = Pos2::new(h.hit.left() + 8.0, time.center().y);
+    touch_tap(&mut h, 3, outside);
+    assert!(h.app.open && h.app.page() == MAIL_PAGE, "点击时间区域之外仍应打开第一个页面");
+}
+
+#[test]
+fn reminder_confirm_buttons_do_not_expand_island_under_touch() {
+    use egui::TouchPhase::*;
+    let pointer = |pos: Pos2, pressed: bool| egui::Event::PointerButton {
+        pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default(),
+    };
+    let show_water = |h: &mut H| {
+        h.cursor = None;
+        h.frame(vec![]);
+        h.app.alert("喝水时间到了", "喝点水吧", 2, false);
+        for _ in 0..60 { h.cursor = None; h.frame(vec![]); }
+        assert!(h.app.notice.is_some() && !h.app.open, "喝水横幅应显示在收起状态的岛上");
+    };
+
+    // 1. 手指点“知道了”：既处理提醒，也不能在帧末把岛仔意外展开。
+    let mut h = H::new();
+    show_water(&mut h);
+    let button = h.ctx.read_response(egui::Id::new(("card", true, "water-confirm-read")))
+        .expect("喝水提醒应提供“知道了”按钮").rect.center();
+    touch_tick(&mut h, vec![
+        touch_event(1, Start, button),
+        egui::Event::PointerMoved(button),
+        pointer(button, true),
+    ]);
+    assert!(!h.app.open, "仅按下提醒按钮不展开岛仔");
+    touch_tick(&mut h, vec![touch_event(1, End, button), pointer(button, false)]);
+    assert!(!h.app.health_pending[0], "点击“知道了”应正常确认喝水提醒");
+    assert!(h.app.notice.is_none(), "提醒横幅应正常关闭");
+    assert!(!h.app.open, "点击喝水提醒确认按钮不能触发岛仔展开");
+    for _ in 0..30 { h.cursor = None; h.frame(vec![]); }
+    assert!(!h.app.open, "确认后多帧也不应补弹展开");
+
+    // 2. 手指点“喝一口”：记录饮水，同样不展开岛仔。
+    let mut h = H::new();
+    show_water(&mut h);
+    let button = h.ctx.read_response(egui::Id::new(("card", true, "water-confirm")))
+        .expect("喝水提醒应提供“喝一口”按钮").rect.center();
+    touch_tick(&mut h, vec![
+        touch_event(1, Start, button),
+        egui::Event::PointerMoved(button),
+        pointer(button, true),
+    ]);
+    touch_tick(&mut h, vec![touch_event(1, End, button), pointer(button, false)]);
+    assert!(h.app.water.drunk_ml > 0, "点击“喝一口”应记录饮水");
+    assert!(h.app.notice.is_none() && !h.app.health_pending[0]);
+    assert!(!h.app.open, "点击“喝一口”不能触发岛仔展开");
+
+    // 3. 手指点提醒左侧确认区（整块提醒确认区域）：同样只确认提醒，不展开岛仔。
+    let mut h = H::new();
+    show_water(&mut h);
+    let confirm = h.ctx.read_response(egui::Id::new(("card", true, "health-notice-confirm")))
+        .expect("健康提醒左侧应有确认区域").rect.center();
+    touch_tick(&mut h, vec![
+        touch_event(1, Start, confirm),
+        egui::Event::PointerMoved(confirm),
+        pointer(confirm, true),
+    ]);
+    touch_tick(&mut h, vec![touch_event(1, End, confirm), pointer(confirm, false)]);
+    assert!(!h.app.health_pending[0] && h.app.notice.is_none());
+    assert!(!h.app.open, "点击提醒确认区域不能触发岛仔展开");
+
+    // 4. 原生轻点兜底与确认点击同帧到达，或作为同一次触摸的迟到事件到达，都不能二次展开。
+    let mut h = H::new();
+    show_water(&mut h);
+    let button = h.ctx.read_response(egui::Id::new(("card", true, "water-confirm-read"))).unwrap().rect.center();
+    h.cursor = Some(button);
+    h.frame(vec![egui::Event::PointerMoved(button)]);
+    h.frame(vec![pointer(button, true)]);
+    h.app.touch_hold();
+    h.app.touch_gesture(crate::touch::Gesture::NativeTap);
+    h.frame(vec![pointer(button, false)]);
+    assert!(!h.app.health_pending[0] && h.app.notice.is_none());
+    assert!(!h.app.open, "原生轻点兜底与确认点击同帧到达时不能展开岛仔");
+    h.cursor = None;
+    h.app.touch_hold();
+    h.app.touch_gesture(crate::touch::Gesture::Tap(button.x, button.y));
+    h.frame(vec![]);
+    assert!(!h.app.open, "同一次触摸迟到的 Tap 不能在确认后把岛仔展开");
+    h.app.touch_hold();
+    h.app.touch_gesture(crate::touch::Gesture::NativeTap);
+    h.frame(vec![]);
+    assert!(!h.app.open, "同一次触摸迟到的 NativeTap 不能在确认后把岛仔展开");
+    for _ in 0..20 { h.cursor = None; h.frame(vec![]); }
+    let hit = h.hit;
+    let pill = Pos2::new(hit.left() + 8.0, hit.center().y);
+    touch_tap(&mut h, 2, pill);
+    assert!(h.app.open, "防误触窗口结束后，轻点岛仔仍应正常展开");
 }

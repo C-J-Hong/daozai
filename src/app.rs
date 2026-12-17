@@ -975,6 +975,10 @@ pub struct App {
     touch_opened_here: bool,
     /// 收起状态轻点岛仔后，等本帧界面先处理天气/系统性能等常驻图标点击；若界面没有展开岛仔，再展开页面管理中的第一个页面。
     touch_open_tap_pending: bool,
+    /// 收起状态轻点顶部时间区域：本帧界面处理完后打开时光岛（未安装时仍打开页面管理中的第一个可用页面）。
+    touch_open_time_pending: bool,
+    /// 提醒/确认类按钮刚被触摸点击的时刻：同一次触摸抬起不应再触发岛仔展开。
+    touch_notice_click_until: f64,
     /// 触摸上滑收起后屏蔽悬停自动展开：触摸提升出的系统光标常停在显示条上，不能让它把刚收起的岛仔再次弹开。
     touch_hover_guard: bool,
     /// 守卫期间指针在岛外连续停留的起始时刻；稳定离开后释放守卫，普通鼠标悬停照旧可用。
@@ -983,6 +987,8 @@ pub struct App {
     last_hit: Rect,
     /// 上一帧岛仔实际显示区域（画布逻辑坐标），用于校验点击是否落在岛仔显示区域内。
     last_island: Rect,
+    /// 上一帧收起状态顶部时钟/日期区域（画布逻辑坐标），用于轻点时间区域打开时光岛。
+    last_time_rect: Rect,
     pub(crate) reveal: f32,
     position_drag: Option<PositionDrag>,
     /// 拖动中和松手落位期间的窗口位置（未取整），落定后回到 `settings.island_offset`。
@@ -1285,10 +1291,13 @@ impl App {
             touch_dismiss_tap: None,
             touch_opened_here: false,
             touch_open_tap_pending: false,
+            touch_open_time_pending: false,
+            touch_notice_click_until: 0.0,
             touch_hover_guard: false,
             touch_hover_out_since: None,
             last_hit: Rect::NOTHING,
             last_island: Rect::NOTHING,
+            last_time_rect: Rect::NOTHING,
             hold_open: false,
             hotkey_waiting_for_mouse: false,
             hold_slot: 0.0,
@@ -2162,10 +2171,9 @@ impl App {
         self.last_island.expand(1.0).contains(at) || self.last_hit.contains(at)
     }
 
-    /// 触摸手势展开：切到页面管理中的第一个可用页面，清掉旧强制锁并续期停留时间，随后走原有展开动画。
-    fn touch_open_here(&mut self) {
-        let first=self.navigation_pages().next().unwrap_or(MUSIC_PAGE);
-        self.go(first,1.0);
+    /// 触摸手势展开：切到指定可用页面，清掉旧强制锁并续期停留时间，随后走原有展开动画。
+    fn touch_open_page_here(&mut self, page: usize) {
+        self.go(page,1.0);
         self.hover_lock=false;
         self.hover_open_area=None;
         self.leave_since=None;
@@ -2178,12 +2186,43 @@ impl App {
         self.touch_hover_out_since=None;
     }
 
+    /// 触摸手势展开：切到页面管理中的第一个可用页面。
+    fn touch_open_here(&mut self) {
+        let first=self.navigation_pages().next().unwrap_or(MUSIC_PAGE);
+        self.touch_open_page_here(first);
+    }
+
+    /// 触摸点击时间区域：装了时光岛就打开时光岛，否则仍按通用轻点展开打开页面管理中的第一个可用页面。
+    fn touch_open_time_here(&mut self) {
+        let page=if self.module_on(TIME_ISLAND_PAGE) {TIME_ISLAND_PAGE} else {self.navigation_pages().next().unwrap_or(MUSIC_PAGE)};
+        self.touch_open_page_here(page);
+    }
+
+    /// 收起状态点击提醒/确认类按钮时调用：同一次触摸不应在界面处理完后再触发展开。
+    pub(crate) fn touch_consume_notice_click(&mut self) {
+        self.touch_open_tap_pending=false;
+        self.touch_open_time_pending=false;
+        self.touch_notice_click_until=self.t+0.18;
+    }
+
+    /// 收起状态下鼠标点击时间区域：装了时光岛就打开时光岛，否则仍打开页面管理中的第一个可用页面。
+    fn open_time_area(&mut self) {
+        let page=if self.module_on(TIME_ISLAND_PAGE) {TIME_ISLAND_PAGE} else {self.navigation_pages().next().unwrap_or(MUSIC_PAGE)};
+        if self.module_on(page) {
+            self.hover_lock=false;
+            self.hover_open_area=None;
+            self.leave_since=None;
+            self.show_page(page);
+        }
+    }
+
     /// 收起状态下轻点岛仔：先等本帧界面处理完（天气/系统性能等常驻图标点击会直接展开对应页），
     /// 界面没有展开岛仔时才走通用点击展开，并进入页面管理中的第一个可用页面。
     fn touch_finish_open_tap(&mut self) {
-        if !std::mem::take(&mut self.touch_open_tap_pending) {return;}
-        if self.open {return;}
-        self.touch_open_here();
+        let time=std::mem::take(&mut self.touch_open_time_pending);
+        let generic=std::mem::take(&mut self.touch_open_tap_pending);
+        if self.open || (!time && !generic) {return;}
+        if time {self.touch_open_time_here();} else {self.touch_open_here();}
         // 同一次点击若还捎带一个残留空白点击标记，不能让它当帧把刚展开的岛仔收回去。
         self.touch_dismiss_tap=None;
         let _=crate::touch::take_blank_tap();
@@ -2209,10 +2248,12 @@ impl App {
         if env.screen_locked {
             self.touch_pending.clear();
             self.touch_open_tap_pending=false;
+            self.touch_open_time_pending=false;
             return;
         }
         let gestures=std::mem::take(&mut self.touch_pending);
         self.touch_open_tap_pending=false;
+        self.touch_open_time_pending=false;
         if env.fullscreen_hidden {
             // 全屏隐藏：点击岛仔原本显示区域可临时唤出并展开页面管理中的第一个页面。
             let mut reveal=false;
@@ -2237,9 +2278,11 @@ impl App {
             }
             return;
         }
+        let notice_guard=self.t<self.touch_notice_click_until;
         for gesture in gestures {
             match gesture {
                 // 收起状态轻点岛仔显示区域：先标记待展开，等本帧界面处理常驻图标点击后再决定。
+                // 轻点顶部时间区域：已开启时光岛时优先打开时光岛，否则仍打开页面管理中的第一个可用页面。
                 // 展开状态轻点只记下位置，等这一帧算完命中区和通知区后再判断是不是点在空白处。
                 crate::touch::Gesture::Tap(x,y) => {
                     let at=Pos2::new(x,y);
@@ -2247,13 +2290,18 @@ impl App {
                         self.touch_dismiss_tap=Some(at);
                         continue;
                     }
-                    if !self.touch_island_at(at) {continue;}
-                    self.touch_open_tap_pending=true;
+                    if !self.touch_island_at(at) || notice_guard {continue;}
+                    if self.module_on(TIME_ISLAND_PAGE) && self.last_time_rect.contains(at) {
+                        self.touch_open_time_pending=true;
+                    } else {
+                        self.touch_open_tap_pending=true;
+                    }
                     continue;
                 }
                 crate::touch::Gesture::NativeTap => {
                     // 原生窗口子类已经在命中区内校验过轻点起点，不依赖 egui 触摸坐标。
-                    if !self.open { self.touch_open_tap_pending=true; }
+                    // 提醒确认按钮刚点过时忽略紧随其后的原生轻点兜底，避免把同一次点击当成展开岛仔。
+                    if !self.open && !notice_guard { self.touch_open_tap_pending=true; }
                     continue;
                 }
                 crate::touch::Gesture::Press(..) => {
@@ -2952,6 +3000,8 @@ impl App {
         self.last_t = Some(env.t);
         self.t = env.t;
         self.touch_frame(&ctx,env);
+        // 时间区域命中区每帧由顶部常驻栏重新写入；先清掉上一帧的值，避免提醒条或全屏隐藏时残留。
+        self.last_time_rect=Rect::NOTHING;
         if env.fullscreen_hidden && self.touch_revealed() { env.fullscreen_hidden=false; }
         #[cfg(windows)]
         if let Some(error) = crate::settings_window::HiddenIconsEntry::Island.take_failure(&ctx) {
@@ -3590,7 +3640,12 @@ impl App {
                 }else{crate::extras::notice_badge(&c,18.0,15.0,&a);}
                 let button=crate::quota_ui::bar_tooltip(c.hit(0.0,0.0,36.0,BAR_H,"notice-badge"),format!("{}\n{}",a.display_title(),a.display_body()));
                 if interactive {top_bar_notice=Some(button.interact_rect);}
-                if button.clicked(){if let Some(kind)=a.health(){self.confirm_health_reminder(kind);}else{self.notice_details=!self.notice_details;}}
+                if button.clicked(){
+                    if let Some(kind)=a.health(){
+                        self.touch_consume_notice_click();
+                        self.confirm_health_reminder(kind);
+                    }else{self.notice_details=!self.notice_details;}
+                }
             }else if let Some(at)=self.notification_bell(){
                 paint::bell(&c.scaled(20.0,14.0,1.2),20.0,14.0,theme::WHITE,paint::bell_swing(self.t-at));
                 c.circle(24.0,9.5,2.0,Color32::from_rgb(255,72,72));
@@ -4121,7 +4176,10 @@ impl App {
             kind.icon(&inner,x,cy,0.8);
             inner.circle(x+10.0,cy-9.0,2.6,Color32::from_rgb(255,59,48));
             let button=crate::quota_ui::bar_tooltip(inner.hit(0.0,cy-slot/2.0,UNREAD_W,slot,kind.id().to_string()),crate::tr!("{} · 点击确认，重新计时", "{} · Click to acknowledge and reset";kind.label()));
-            if button.clicked(){self.confirm_health_reminder(kind);}
+            if button.clicked(){
+                self.touch_consume_notice_click();
+                self.confirm_health_reminder(kind);
+            }
         }
         if max_scroll>0.0 {
             // 还有没露出的图标：上下边缘各一条淡淡的指示。
@@ -4168,7 +4226,10 @@ impl App {
             let start=if k==0{0.0}else{(if horizontal{x}else{y})-step/2.0};
             let end=if k+1==icons{length}else{(if horizontal{x}else{y})+step/2.0};
             let button=if horizontal{c.hit(start,0.0,end-start,BAR_H,kind.id().to_string())}else{c.hit(0.0,start,32.0,end-start,kind.id().to_string())};
-            if crate::quota_ui::bar_tooltip(button,crate::tr!("{} · 点击确认，重新计时", "{} · Click to acknowledge and reset";kind.label())).clicked(){self.confirm_health_reminder(kind);}
+            if crate::quota_ui::bar_tooltip(button,crate::tr!("{} · 点击确认，重新计时", "{} · Click to acknowledge and reset";kind.label())).clicked(){
+                self.touch_consume_notice_click();
+                self.confirm_health_reminder(kind);
+            }
         }
     }
     /// 展开面板，让旁边的未读胶囊露出来。
@@ -4799,6 +4860,27 @@ impl App {
         // 日期随内容淡入，从药丸方向轻轻滑出
         if reveal > 0.0 {
             base.faded(reveal).text(hd + (1.0 - reveal) * 10.0, 22.5, &env.date, size::DATE*fit, W::Regular, Color32::from_rgb(210, 210, 214), H::Left);
+        }
+        // 收起状态点击顶部时间/日期区域：打开时光岛；若时光岛模块未开启，仍打开页面管理中的第一个可用页面。
+        if !self.open && p < 0.05 && clock_clearance > 0.5 && layout.x[bar::CLOCK].is_some()
+            && (self.settings.show_clock || resident_day.is_some()) {
+            let width=if resident_day.is_some(){layout.widths[bar::CLOCK]}else{
+                paint::clock_width(base,&clock,size::PILL_CLOCK)
+            };
+            let hit=base.hit(pcx-6.0,3.0,width+12.0,24.0,"header-time")
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            self.last_time_rect=hit.interact_rect;
+            if hit.clicked() {
+                if self.touch_open_time_pending || self.touch_open_tap_pending {
+                    // 触摸轻点统一由帧末按触摸停留期展开，保持和普通轻点一致。
+                    if self.module_on(TIME_ISLAND_PAGE) {
+                        self.touch_open_time_pending=true;
+                        self.touch_open_tap_pending=false;
+                    }
+                } else {
+                    self.open_time_area();
+                }
+            }
         }
         if self.open && reveal>0.95 && p>0.98 && !self.is_editing() && !self.drag_hot {
             if let Some(screen)=env.screen {
