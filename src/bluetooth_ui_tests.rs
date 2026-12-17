@@ -709,11 +709,43 @@ fn wireless_compat_settings_follow_install_and_switch() {
         }
     };
     check(&mut h,wireless,None);
+    let action=|h:&mut H,label:&str|{
+        let pos=h.shapes.iter().find_map(|s|match &s.shape{
+            egui::Shape::Text(t) if t.galley.text()==label=>Some(t.visual_bounding_rect().center()),
+            _=>None,
+        }).unwrap_or_else(||panic!("操作入口缺失 {label}"));
+        click(h,pos);
+        for _ in 0..3 {frame(h,wireless);}
+    };
+    action(&mut h,"一键智能适配");
+    let id=r"usb:USB\VID_3837&PID_3033\PRIVATE".to_owned();
+    h.app.wireless_compat_store().take_match_request().unwrap().send(vec![
+        crate::bt::Candidate{id:id.clone(),usb:"3837:3033".into(),name:"迈从 K99 V3".into(),
+            known:true,route:"Halo".into(),hid:vec!["02-FF31-0074".into()]},
+        crate::bt::Candidate{id:"usb:OTHER".into(),usb:"1532:00B3".into(),name:"Razer HyperPolling".into(),
+            known:true,route:"None".into(),hid:vec![]},
+    ]).unwrap();
+    h.app.wireless_devices=vec![Device{id:format!("{id}#mouse"),..powered_receiver_fixture()}];
+    for _ in 0..3 {frame(&mut h,wireless);}
+    assert!(texts(&h).iter().any(|s|s.contains("已识别 2 个接收器 · 1 个读到电量")));
+    save_preview(&h,"wireless-smart-match.png");
+    action(&mut h,"核对电量");
+    action(&mut h,"电量不准");
+    assert!(texts(&h).iter().any(|s|s=="公开反馈预览"));
+    assert!(!texts(&h).iter().any(|s|s.contains("PRIVATE")));
+    save_preview(&h,"wireless-smart-feedback.png");
+    action(&mut h,"电量正确，记在本机");
+    assert!(texts(&h).iter().any(|s|s.contains("曾核对 · 迈从 K99 V3")));
+    action(&mut h,"电量不准");
+    assert!(!texts(&h).iter().any(|s|s.contains("曾核对 · 迈从 K99 V3")));
+    action(&mut h,"收起");
+    h.app.wireless_devices.clear();
     h.app.plugins.test_market_install_wireless_compat().unwrap();
     let store=h.app.wireless_compat_store();
     assert!(store.package().is_none(),"安装后的插件默认停用");
     check(&mut h,wireless,Some("无线设备兼容包 v1.0.1"));
     assert!(texts(&h).iter().any(|s|s=="电量增强 · 未安装"));
+    assert!(texts(&h).iter().any(|s|s.contains("首次开启需联网下载")));
     let enhancement_pos=frame(&mut h,wireless).1.expect("兼容包应显示电量增强开关");
     click(&mut h,enhancement_pos);
     assert!(!h.app.wireless_enhancement.status().enabled,"兼容包停用时不能开启增强");
@@ -766,6 +798,26 @@ fn wireless_compat_settings_follow_install_and_switch() {
     check_receiver(&h,"罗技 Nano 接收器","046D:C542",false);
     check_receiver(&h,"VXE 蜻蜓 R1 无线接收器","373B:10C9",false);
     check_receiver(&h,"前行者 X23 Pro 无线接收器","04F3:026F",false);
+
+    // 兼容包先被卸载、组件被隔离时，仍应允许清理残留凭据。
+    let dir=std::env::temp_dir().join(format!("daozai-wireless-ui-{}",std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let receipt=dir.join("component.json");
+    std::fs::write(&receipt,b"{}").unwrap();
+    h.app.wireless_enhancement=crate::bt::halo_component::Component::load(dir.clone());
+    for _ in 0..100 {
+        if !h.app.wireless_enhancement.status().busy {break;}
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    check(&mut h,wireless,None);
+    action(&mut h,"卸载电量增强");
+    for _ in 0..16 {frame(&mut h,wireless);}
+    assert!(receipt.exists());
+    save_preview(&h,"wireless-remove.png");
+    action(&mut h,"确认卸载");
+    assert!(!receipt.exists());
+    assert!(!h.app.wireless_enhancement.status().has_cache);
+    std::fs::remove_dir(dir).unwrap();
 }
 
 #[test]

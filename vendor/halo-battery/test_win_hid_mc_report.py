@@ -2,7 +2,7 @@
 
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from worker import WindowsHid
 from win_hid import HIDP_STATUS_SUCCESS
@@ -115,6 +115,31 @@ class WinHidMcReportTest(unittest.TestCase):
         results[(0, 9)] = HIDP_STATUS_SUCCESS, 9
         self.assertIsNone(info()["x23_input_id"])
 
+    def test_p75_needs_paired_unnumbered_reports_on_the_control_interface(self):
+        for interface, output, expected in ((1, 33, True), (2, 33, False), (1, 65, False)):
+            dll = FakeHidMetadata(vid=0x36B0, pid=0x3002, page=0xFF60, usage=0x61,
+                                  input_length=33, output_length=output)
+            row = self.metadata(dll, interface=interface, product="Wireless 2.4G Dongle")
+            self.assertIs(row["p75_report_verified"], expected)
+
+    def test_gladius_iv_ace_requires_verified_mouse_collection(self):
+        from providers import asus
+        def poll(interface=3, output=64, level=63):
+            dll = FakeHidMetadata(vid=0x0B05, pid=0x1DBF, output_length=output)
+            row = self.metadata(dll, interface=interface, product="ROG GLADIUS IV ACE", collection="&col03")
+            frame = [3, 0x12, 7, 0, 0, level] + [0] * 58
+            with patch.object(asus.hidlist, "enumerate", return_value=[row]), patch.object(asus, "hid", Mock()), \
+                    patch.object(asus.AsusProvider, "_ask", return_value=frame) as ask:
+                result = asus.AsusProvider().poll()
+                if interface != 3 or output != 64:
+                    ask.assert_not_called()
+                return result
+        status, = poll()
+        self.assertEqual((status.name, status.kind, status.level), ("ROG Gladius IV Ace", "mouse", 63))
+        self.assertEqual(poll(interface=2), [])
+        self.assertEqual(poll(output=63), [])
+        self.assertEqual(poll(level=101), [])
+
     def test_verifies_input_and_output_on_the_same_preparsed_data(self):
         dll = FakeHidMetadata()
         metadata = self.metadata(dll)
@@ -123,7 +148,7 @@ class WinHidMcReportTest(unittest.TestCase):
         self.assertEqual(metadata["product_string"], "MCHOSE A7 V3 Ultra+")
 
     def test_verified_a7_pro_and_k5_share_the_same_descriptor_requirements(self):
-        for product in ("MCHOSE A7 V3 Pro", "MCHOSE K5 Ultra"):
+        for product in ("MCHOSE A7 V3", "MCHOSE A7 V3 Pro", "MCHOSE K5 Ultra"):
             with self.subTest(product=product):
                 dll = FakeHidMetadata()
                 self.assertIs(self.metadata(dll, product=product)["mc_report_verified"], True)

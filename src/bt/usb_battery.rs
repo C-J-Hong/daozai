@@ -158,6 +158,16 @@ impl Poller {
         }
     }
 
+    pub(super) fn refresh(&mut self, now: Instant) {
+        for target in self.targets.values_mut() {
+            target.next_read = now;
+        }
+    }
+
+    pub(super) fn protocol(&self, id: &str) -> Option<BatteryProtocol> {
+        self.targets.get(id).map(|target| target.protocol)
+    }
+
     pub(super) fn target_ids(&self) -> impl Iterator<Item = &str> {
         self.targets.keys().map(String::as_str)
     }

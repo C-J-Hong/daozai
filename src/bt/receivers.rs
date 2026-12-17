@@ -156,7 +156,14 @@ fn receiver_snapshot_with_metadata(
                             _ => "迈从 2.4G 键盘接收器",
                         }
                     }
+                    "VID_3554&PID_FA09" if read_product() == "hi86 keyboard" => {
+                        "LEOBOG Hi86 键盘接收器"
+                    }
+                    "VID_3837&PID_3033" if read_product().trim_end_matches(" 2.4g") == "mchose k99 v3" => {
+                        "迈从 K99 V3 2.4G 接收器"
+                    }
                     "VID_3837&PID_1018" => match read_product().as_str() {
+                        "mchose a7 v3" => "迈从 A7 V3 2.4G 接收器",
                         "mchose a7 v3 ultra+" => "迈从 A7 V3 Ultra+ 2.4G 接收器",
                         "mchose a7 v3 pro" => "迈从 A7 V3 Pro 2.4G 接收器",
                         "mchose k5 ultra" => "迈从 K5 Ultra 2.4G 接收器",
@@ -559,6 +566,60 @@ fn merge_enhanced(
     Some(merged)
 }
 
+#[derive(Debug)]
+pub(crate) struct Candidate {
+    pub id: String,
+    pub usb: String,
+    pub name: String,
+    pub known: bool,
+    pub route: String,
+    pub hid: Vec<String>,
+}
+
+fn match_candidates(
+    instances: &[String],
+    devices: &[Device],
+    battery: &usb_battery::Poller,
+    enhancement: &Enhancement,
+) -> Vec<Candidate> {
+    let mut rows = Vec::new();
+    for instance in instances {
+        let id = format!("usb:{}", instance.to_ascii_uppercase());
+        let Some(receiver) = worker_receiver(&id) else { continue };
+        if !halo_worker::valid_receiver(&receiver) {
+            continue;
+        }
+        let known = devices.iter().find(|device| device.id == id);
+        let usages = usb_hid::interface_usages(instance);
+        if known.is_none() && !usages.iter().any(|&(_, page, usage)| {
+            page == 1 && matches!(usage, 2 | 4..=7) || page >= 0xff00
+        }) {
+            continue;
+        }
+        let hid = usages.iter().take(16).map(|(interface, page, usage)| {
+            let mi = interface.map_or_else(|| "--".to_owned(), |mi| format!("{mi:02X}"));
+            format!("{mi}-{page:04X}-{usage:04X}")
+        }).collect();
+        let route = if let Some(protocol) = battery.protocol(&id) {
+            format!("{protocol:?}")
+        } else if enhancement.targets.contains(&receiver) {
+            "Halo".into()
+        } else {
+            "None".into()
+        };
+        let name = known.map(|device| device.name.clone())
+            .or_else(|| usb_product_name(instance))
+            .unwrap_or_else(|| "USB HID".into());
+        rows.push(Candidate {
+            id, name, known: known.is_some(), route, hid,
+            usb: format!("{:04X}:{:04X}", receiver.vid, receiver.pid),
+        });
+    }
+    rows.sort_by(|a,b| (!a.known, &a.id).cmp(&(!b.known, &b.id)));
+    rows.dedup_by(|a,b| a.id == b.id);
+    rows
+}
+
 fn run_scans(
     tx: SyncSender<Vec<Device>>,
     stop: Arc<AtomicBool>,
@@ -587,7 +648,8 @@ fn run_scans(
             (Some(selected), Some(active)) => !Arc::ptr_eq(selected, active),
             _ => selected.is_some() != active.is_some(),
         };
-        if now >= next_scan || changed || enhancement.executable != enhanced_executable {
+        let request = store.take_match_request();
+        if request.is_some() || now >= next_scan || changed || enhancement.executable != enhanced_executable {
             active = selected;
             let found = scan();
             let scanned = found.is_some();
@@ -647,6 +709,13 @@ fn run_scans(
                     reassigned,
                     now,
                 );
+                if let (Some(reply), true, Some(ids)) = (request, scanned, &instances) {
+                    battery.refresh(now);
+                    if let Some(worker) = &enhancement.worker {
+                        worker.refresh();
+                    }
+                    let _ = reply.send(match_candidates(ids, devices, &battery, &enhancement));
+                }
             }
             next_scan = now + scan_interval;
         }
@@ -890,6 +959,35 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature="sdk-js")]
+    fn smart_match_scanner_skips_child_interfaces_and_rejects_cached_enumeration() {
+        let store = Store::default();
+        let first = store.request_match();
+        let (tx, rx) = mpsc::sync_channel(1);
+        let (_events, changes) = mpsc::sync_channel(1);
+        let stop = Arc::new(AtomicBool::new(false));
+        let service = crate::bt::Service {rx,stop:stop.clone(),airpods_active:None};
+        let worker_store = store.clone();
+        let worker = std::thread::spawn(move || {
+            let done = AtomicBool::new(false);
+            run_scans(tx,stop,worker_store,||{},changes,Duration::from_secs(60),
+                || (!done.swap(true,Ordering::Relaxed)).then(||
+                    vec![r"USB\VID_046D&PID_C548\EXAMPLE".into(),
+                         r"usb\vid_046d&pid_c548\example".into(),
+                         r"USB\VID_046D&PID_C548&MI_01\HID".into()]),
+                |_|None);
+        });
+        let rows = first.recv_timeout(Duration::from_secs(4)).unwrap();
+        assert_eq!(rows.len(),1);
+        assert!(rows[0].known);
+        assert_eq!(rows[0].usb,"046D:C548");
+        let second=store.request_match();
+        assert!(matches!(second.recv_timeout(Duration::from_secs(4)),Err(mpsc::RecvTimeoutError::Disconnected)));
+        drop(service);
+        worker.join().unwrap();
+    }
+
+    #[test]
     fn receiver_worker_tracks_compat_pack_lifecycle() {
         let store = Store::default();
         let scans = std::sync::atomic::AtomicUsize::new(0);
@@ -1074,6 +1172,27 @@ mod tests {
         assert!(devices.iter().any(|device| device.name.contains("VK M5 PRO")));
         assert!(devices.iter().any(|device| device.name.contains("Flow 2")));
         assert!(devices.iter().all(|device| !device.id.ends_with("V9-DOCK")));
+    }
+
+    #[test]
+    fn wireless_mouse_and_keyboard_receivers_use_specific_identities() {
+        for (hardware, product, expected) in [
+            ("3554&PID_FA09", "Hi86 Keyboard", "LEOBOG Hi86"),
+            ("3554&PID_FA09", "2.4G Wireless Receiver", "CompX"),
+            ("3837&PID_1018", "MCHOSE A7 V3", "迈从 A7 V3"),
+            ("3837&PID_3033", "MCHOSE K99 V3 2.4G", "迈从 K99 V3"),
+            ("3837&PID_3033", "MCHOSE G75 V2 2.4G", "迈从 2.4G 键盘"),
+            ("36B0&PID_3002", "Wireless 2.4G Dongle", "36B0:3002"),
+            ("0B05&PID_1DBF", "ROG GLADIUS IV ACE", "ROG Gladius IV Ace"),
+            ("1532&PID_00B3", "", "雷蛇 HyperPolling"),
+            ("1532&PID_00C1", "", "雷蛇 Viper V3 Pro"),
+        ] {
+            let usb = format!(r"USB\VID_{hardware}\RADIO");
+            let devices = receiver_snapshot_with_product(None, [usb], |_| Some(product.into()));
+            assert_eq!(devices.len(), 1, "{hardware}");
+            assert!(devices[0].name.starts_with(expected), "{}", devices[0].name);
+            assert!(devices[0].battery.is_none());
+        }
     }
 
     #[test]

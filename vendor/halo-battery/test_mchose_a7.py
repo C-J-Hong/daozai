@@ -87,6 +87,7 @@ class A7ActivityGateTests(unittest.TestCase):
     def test_k5_ultra_and_a7_v3_pro_read_only_after_their_own_mouse_input(self):
         for product, name in (
             ("MCHOSE K5 Ultra", "迈从 K5 Ultra"),
+            ("MCHOSE A7 V3", "迈从 A7 V3"),
             ("MCHOSE A7 V3 Pro", "迈从 A7 V3 Pro"),
         ):
             with self.subTest(product=product):

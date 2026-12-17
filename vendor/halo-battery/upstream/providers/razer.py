@@ -507,6 +507,8 @@ class RazerProvider(Provider):
             if status == STATUS_OK:
                 if level is not None:
                     self._last[key] = (level, bool(charging), time.time())
+                    if pid == 0x00B3:
+                        kind = "mouse"
                 approx = ""
                 if pid == blackshark2020.PID and level is None:
                     approx = "battery level unknown"

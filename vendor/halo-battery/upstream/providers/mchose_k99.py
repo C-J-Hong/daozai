@@ -157,6 +157,12 @@ class MchoseK99Provider(Provider):
             return [self._idle_status(paused=False)]
         self._tried = now
         got = self._read(d["path"])
+        # K99 V3 的通用集合无有效回包时，尝试同一物理接收器的 FF31。
+        if got is None and model == MODELS["mchose k99 v3"] and d["usage_page"] == PAGE:
+            alternate = [row for row in infos if row.get("product_id") == PID
+                         and (row.get("usage_page"), row.get("usage")) == (ALT_PAGE, ALT_USAGE)]
+            if len(alternate) == 1:
+                got = self._read(alternate[0]["path"])
         if got is None:
             self._diag.append("  no answer (keyboard asleep or off)")
             return [self._idle_status(paused=False)]
@@ -210,7 +216,8 @@ class MchoseK99Provider(Provider):
             for attempt in range(ATTEMPTS):
                 request = wire_request()
                 try:
-                    dev.write(request)
+                    if dev.write(request) != len(request):
+                        continue
                 except (OSError, ValueError) as e:
                     self._diag.append(f"  write ({len(request)}B): {e}")
                     continue
