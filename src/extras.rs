@@ -1085,14 +1085,14 @@ mod tests {
     #[test]
     fn island_size_drag_commits_only_on_release(){
         let ctx=egui::Context::default();let mut value=100;
-        let pos=egui::pos2(30.0,30.0);let end=egui::pos2(110.0,30.0);
+        let pos=egui::pos2(30.0,30.0);let end=egui::pos2(200.0,30.0);
         let button=|pos,pressed|egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,pressed,modifiers:Default::default()};
         let frames=[vec![],vec![egui::Event::PointerMoved(pos)],vec![button(pos,true)],vec![egui::Event::PointerMoved(end)],vec![button(end,false)]];
         for (i,events) in frames.into_iter().enumerate(){
             let _=ctx.run(egui::RawInput{events,screen_rect:Some(Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(320.0,80.0))),..Default::default()},|ctx|{
                 egui::CentralPanel::default().frame(egui::Frame::new().inner_margin(20)).show(ctx,|ui|{ui.spacing_mut().slider_width=180.0;island_size_slider(ui,&mut value);});
             });
-            if i<4{assert_eq!(value,100);}else{assert_ne!(value,100);}
+            if i<4{assert_eq!(value,100);}else{assert_eq!(value,300);}
         }
     }
     #[test]
@@ -3172,7 +3172,7 @@ impl App {
                                     if ui.add_enabled(self.settings.island_size!=100,egui::Button::new(crate::tr!("恢复默认", "Reset"))).clicked(){self.settings.island_size=100;}
                                 }).response
                             });
-                            settings_hint(ui,crate::tr!("只影响岛体，放大后文字和图标依旧清晰。", "Resize the island while keeping its text and icons sharp."));
+                            settings_hint(ui,crate::tr!("只调整岛体大小。展开面板放不下时会自动缩小。", "Only resizes the island. Large panels scale down to fit the screen."));
                         });
                         settings_label(ui,crate::tr!("岛体显示", "Island Display"));
                         settings_card(ui,|ui|{
