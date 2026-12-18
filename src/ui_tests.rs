@@ -273,7 +273,7 @@ fn time_island_weather_strip_previews_all_scenes_without_changing_real_data() {
 }
 
 #[test]
-fn time_island_scrubs_and_hides_the_pointer_only_on_the_track() {
+fn time_island_scrubs_only_from_the_track_and_follows_horizontal_drags_until_release() {
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     let mut h=H::new();
     h.app.show_page(crate::app::TIME_ISLAND_PAGE);
@@ -297,11 +297,21 @@ fn time_island_scrubs_and_hides_the_pointer_only_on_the_track() {
     h.frame(vec![button(from,true)]);
     h.hover(H::local(209.5,182.),0.1);
     assert!(is_time(&h,"18:00"));
-    let off=H::local(330.,201.);
-    h.hover(off,0.1);
-    assert_ne!(h.cursor_icon,egui::CursorIcon::None);
-    h.frame(vec![button(off,false)]);
+    h.hover(H::local(209.5,130.),0.1);
+    assert_eq!(h.cursor_icon,egui::CursorIcon::None);
     assert!(is_time(&h,"18:00"));
+    h.hover(H::local(406.,201.),0.1);
+    assert!(is_time(&h,"22:00"),"超出右端停在末尾");
+    h.hover(H::local(15.,145.),0.1);
+    assert!(is_time(&h,"14:00"),"超出左端停在开头");
+    let off=H::local(293.25,201.);
+    h.hover(off,0.1);
+    assert!(is_time(&h,"20:00"));
+    assert_eq!(h.cursor_icon,egui::CursorIcon::None);
+    h.frame(vec![button(off,false)]);
+    assert_ne!(h.cursor_icon,egui::CursorIcon::None);
+    h.hover(H::local(100.,201.),0.1);
+    assert!(is_time(&h,"20:00"),"在轨道外松开后预览不再移动");
 }
 
 #[test]
@@ -6887,6 +6897,26 @@ fn old_and_new_qqmusic_seek_and_hold_the_target_after_release(){
         assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="01:30")),"{source} 松手后保持目标时间");
         assert!(crate::smtc::is_qqmusic(source));
     }
+}
+
+#[test]
+fn volume_hud_does_not_write_on_external_changes_or_secondary_drag(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.frame(vec![]);
+    h.app.alert("系统音量","音量 32%",5,false);
+    for _ in 0..60 {h.frame(vec![]);}
+    h.click_notice_badge();
+    let (x,y)=if h.app.compact_notices(){(h.notice_button().left()+crate::app::HUD_TRACK_X,55.0)}else{(WIN_W/2.0-h.app.current_width()/2.0+h.app.pet_space()+crate::app::HUD_TRACK_X,19.0)};
+    let press=Pos2::new(x+52.,y);
+    h.hover(press,0.1);
+    assert!(!h.cmds.iter().any(|c|matches!(c,crate::app::Cmd::SetVolume(_)|crate::app::Cmd::ToggleMute)));
+    let click=|pos,pressed|egui::Event::PointerButton{pos,button:egui::PointerButton::Secondary,pressed,modifiers:Default::default()};
+    h.frame(vec![click(press,true)]);
+    let to=Pos2::new(x+105.,y);
+    h.hover(to,0.1);
+    h.frame(vec![click(to,false)]);
+    assert!(!h.cmds.iter().any(|c|matches!(c,crate::app::Cmd::SetVolume(_)|crate::app::Cmd::ToggleMute)),"音量条不应将右键拖动写回系统音量");
 }
 
 #[test]

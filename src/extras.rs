@@ -983,7 +983,7 @@ impl App {
         // 滑条：拖动 / 点击定位；滚轮微调
         let track = nc.hit_drag(HUD_TRACK_X, 8.0, HUD_TRACK_W, 24.0, "volume-track");
         let mut want: Option<u32> = None;
-        if track.dragged() || track.clicked() {
+        if nc.live && (track.dragged_by(egui::PointerButton::Primary) || track.clicked()) {
             if let Some(p) = track.interact_pointer_pos() {
                 let x = nc.to_local(p).x;
                 want = Some((((x - HUD_TRACK_X) / HUD_TRACK_W) * 100.0).clamp(0.0, 100.0).round() as u32);
