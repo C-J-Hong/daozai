@@ -840,6 +840,54 @@ impl Window {
             && [VK_LBUTTON,VK_RBUTTON,VK_MBUTTON].iter().any(|key|GetAsyncKeyState(key.0 as i32)<0)}
     }
 
+    /// 共享时前台通常是被演示的应用，只按实际重叠的置顶工具栏判断。
+    pub fn yield_to_meeting_bar(&self) -> bool {
+        self.yield_to_toolbar(crate::system::is_meeting_window)
+    }
+
+    fn yield_to_toolbar(&self, matches:impl Fn(HWND)->bool) -> bool {
+        use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+        let (l,t,r,b)=self.region;
+        if l>=r || t>=b {return false;}
+        unsafe {
+            let mut island=RECT::default();
+            if GetWindowRect(self.hwnd,&mut island).is_err(){return false;}
+            let mut next=GetWindow(self.hwnd,GW_HWNDFIRST);
+            let mut below=false;
+            // 窗口在遍历期间可能重排，限制单次检查的数量。
+            for _ in 0..128 {
+                let Ok(hwnd)=next else {break;};
+                next=GetWindow(hwnd,GW_HWNDNEXT);
+                if hwnd==self.hwnd {below=true;continue;}
+                let style=GetWindowLongPtrW(hwnd,GWL_EXSTYLE);
+                if style & WS_EX_TOPMOST.0 as isize==0 {break;}
+                if style & WS_EX_TRANSPARENT.0 as isize!=0 || !IsWindowVisible(hwnd).as_bool()
+                    || !IsWindowEnabled(hwnd).as_bool() {continue;}
+                let mut bar=RECT::default();
+                if GetWindowRect(hwnd,&mut bar).is_err() || bar.right<=island.left+l || bar.left>=island.left+r
+                    || bar.bottom<=island.top+t || bar.top>=island.top+b
+                    || bar.right-bar.left<2*(bar.bottom-bar.top)
+                    || bar.bottom-bar.top>2*windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd) as i32
+                    || !matches(hwnd) {continue;}
+                if below {
+                    // 只移动自己的窗口，显示层、命中窗口和模糊底板保持原有顺序。
+                    let flags=SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE;
+                    let mut after=hwnd;
+                    if let Layering::Active(layer)=&self.layering {
+                        let _=SetWindowPos(layer.display(),after,0,0,0,0,flags);
+                        after=layer.display();
+                    }
+                    let _=SetWindowPos(self.hwnd,after,0,0,0,0,flags);
+                    if let Some(backdrop)=&self.backdrop {
+                        let _=SetWindowPos(backdrop.hwnd(),self.hwnd,0,0,0,0,flags);
+                    }
+                }
+                return true;
+            }
+        }
+        false
+    }
+
     /// 顶栏遮挡通知或整岛时，恢复输入窗口及分层画面的层级，保留前台焦点。
     pub fn keep_above_top_bar(&mut self,bounds:crate::display_layout::Bounds,notice:Option<(eframe::egui::Rect,f32)>) {
         let target=if let Some((rect,ppp))=notice {
@@ -850,6 +898,7 @@ impl Window {
         } else {None};
         let raised=unsafe{
             top_bar_above(self.hwnd,bounds,target)
+                && !self.yield_to_meeting_bar()
                 && SetWindowPos(self.hwnd,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE).is_ok()
         };
         if raised {
@@ -1432,6 +1481,7 @@ impl Window {
         let raise=expanded && !self.expanded;
         unsafe { apply_style(self.hwnd, editing, raise) };
         if let Layering::Active(layered)=&mut self.layering {layered.sync(self.hwnd,raise);}
+        if raise {self.yield_to_meeting_bar();}
         let keep_layered = self.crop.bridge_visible || matches!(self.layering, Layering::Active(_));
         let hold = CLICK_THROUGH_HOLD.get();
         if hold.hwnd == self.hwnd {
@@ -1957,6 +2007,52 @@ mod tests {
                     assert_eq!(clickable_again,island.0,"同一条通知应能恢复二次遮挡");
                     assert_eq!(dismissed,cover.0,"通知关闭后原位置应恢复点穿");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn meeting_toolbar_keeps_clicks_when_the_island_expands() {
+        let _guard=NATIVE_STATE_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+        struct TestWindow(HWND);
+        impl Drop for TestWindow {fn drop(&mut self){unsafe{let _=DestroyWindow(self.0);}}}
+        unsafe {
+            let create=|width,height|TestWindow(CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW|WS_EX_TOPMOST,
+                windows::core::w!("BUTTON"),windows::core::w!(""),WS_POPUP|WS_VISIBLE,-10000,-10000,width,height,None,None,None,None).unwrap());
+            let at=|y|WindowFromPoint(POINT{x:-9990,y:-10000+y});
+            let foreground=GetForegroundWindow();
+            for layered in [false,true] {
+                let island=create(416,140);
+                let bar=create(560,48);
+                let mut native=Window{hwnd:island.0,capture_exclusion:Default::default(),crop:Crop::default(),layering:Layering::Pending,region:(0,0,416,140),expanded:false,hook:HWINEVENTHOOK::default(),page_wheel_hook:None,browser_state:(None,PollClock::now()),drag_capture:DragCapture::default(),glass:None,backdrop:None,blur:false,blur_unavailable:false,opaque_surface:false,outline:ShapeAlpha::default()};
+                if layered {
+                    let mut display=crate::layered::Layered::new().unwrap();
+                    display.present(island.0,[416,140],&vec![255;416*140*4]).unwrap();
+                    native.layering=Layering::Active(display);
+                }
+                apply_style(island.0,false,true);
+                if let Layering::Active(display)=&mut native.layering {display.sync(island.0,true);}
+                assert_eq!(at(20),island.0,"展开时复现共享按钮被遮挡");
+                assert!(!native.yield_to_meeting_bar(),"其他应用不参与会议避让");
+                assert_eq!(at(20),island.0);
+                let _=ShowWindow(bar.0,SW_HIDE);
+                assert!(!native.yield_to_toolbar(|hwnd|hwnd==bar.0),"隐藏的工具栏不参与避让");
+                let flags=SWP_NOACTIVATE|SWP_SHOWWINDOW;
+                SetWindowPos(bar.0,island.0,-10000,-10000,900,480,flags).unwrap();
+                assert!(!native.yield_to_toolbar(|hwnd|hwnd==bar.0),"会议主窗不能当作工具栏");
+                SetWindowPos(bar.0,island.0,-10000,-10000,560,48,flags).unwrap();
+                assert!(native.yield_to_toolbar(|hwnd|hwnd==bar.0));
+                assert_eq!(at(20),bar.0,"共享工具栏应能接收点击");
+                assert_eq!(at(80),island.0,"未重叠部分仍能操作岛仔");
+                if let Layering::Active(display)=&mut native.layering {
+                    display.sync(island.0,false);
+                    assert_eq!(GetWindow(display.display(),GW_HWNDPREV).unwrap(),bar.0);
+                    assert_eq!(at(20),bar.0,"显示层同步不能重新挡住工具栏");
+                }
+                SetWindowPos(bar.0,HWND_TOPMOST,-12000,-10000,560,48,SWP_NOACTIVATE).unwrap();
+                assert!(!native.yield_to_toolbar(|hwnd|hwnd==bar.0),"移开后应解除避让");
+                assert_eq!(at(20),island.0);
+                assert_eq!(GetForegroundWindow(),foreground);
             }
         }
     }
