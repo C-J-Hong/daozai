@@ -1163,8 +1163,8 @@ impl eframe::App for Shell {
             let glass=if self.hidden {None}else{out.glass.as_deref()};
             #[cfg(all(windows, feature = "sdk-material"))]
             let glass=glass.filter(|_| self.material.is_none());
-            // 系统模糊要铺满整块轮廓，开着时不收紧窗口外框。
-            let tight=(!self.hidden && native.supports_compact_bounds() && !out.blur
+            // 展开后各页共用完整画布，避免连续切页反复改变窗口尺寸。收起静止后再节省合成面积。
+            let tight=(!self.hidden && !out.expanded && native.supports_compact_bounds() && !out.blur
                 && !self.app.settings.minimal && !out.click_through).then(||{
                 let painted=ctx.paint_bounds();
                 if painted.is_positive() {

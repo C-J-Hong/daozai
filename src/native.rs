@@ -506,6 +506,8 @@ unsafe extern "system" fn subclass(
         return LRESULT(MA_NOACTIVATE as isize);
     }
     if msg == WM_NCHITTEST {
+        let hold = CLICK_THROUGH_HOLD.get();
+        if hold.hwnd == hwnd && hold.active { return LRESULT(HTTRANSPARENT as isize); }
         let x = (lp.0 & 0xffff) as u16 as i16 as i32;
         let y = ((lp.0 >> 16) & 0xffff) as u16 as i16 as i32;
         let mut rect = RECT::default();
@@ -834,8 +836,8 @@ impl Window {
 
     pub fn holding_through_strip(&self)->bool {
         let hold = CLICK_THROUGH_HOLD.get();
-        // 临时穿透只改点击目标，避让细条自己的拖动规则继续按原来的命中区域判断。
-        if hold.hwnd == self.hwnd && hold.active && !hold.passive { return false; }
+        // 临时穿透期间也暂停悬停展开，直到下层窗口收到鼠标抬起。
+        if hold.hwnd == self.hwnd && hold.active { return true; }
         unsafe {GetWindowLongPtrW(self.hwnd,GWL_EXSTYLE) & WS_EX_TRANSPARENT.0 as isize != 0
             && [VK_LBUTTON,VK_RBUTTON,VK_MBUTTON].iter().any(|key|GetAsyncKeyState(key.0 as i32)<0)}
     }
@@ -1205,6 +1207,16 @@ impl Window {
     /// 交付一帧预乘 RGBA。画面无效时返回 None，请求一张新的整帧。
     pub fn present_readback(&mut self, size: [usize; 2], rgba: &[u8], region: Option<eframe::egui_wgpu::capture::ReadbackRegion>) -> Option<bool> {
         if !self.wants_frames() { return Some(false); }
+        if let Layering::Active(layered) = &mut self.layering {
+            if !unsafe { IsWindow(layered.display()).as_bool() } {
+                // 显示层失效时，即使像素未变也要重新建立窗口和截图排除。
+                layered.detach(self.hwnd);
+                self.layering = Layering::Pending;
+                self.glass = None;
+                self.region = (i32::MIN, 0, 0, 0);
+                glass_diagnostic("渲染兼容：显示窗口失效，等待完整画面重建");
+            }
+        }
         if size.contains(&0) || rgba.len() != size[0] * size[1] * 4 { return None; }
         if let Some(region) = region {
             if self.layered_readback_surface() != Some(region.surface) || size != region.size.map(|axis| axis as usize) {
@@ -1213,14 +1225,15 @@ impl Window {
         }
         let real = region.is_some() || crate::layered::has_real_alpha(size, rgba) && outline_test() != Some(true);
         if real {
-            if !self.outline.covers_resident_pill(size, rgba, region.map_or([0, 0], |r| r.origin)) {
+            if !self.outline.covers_resident_pill(size, rgba, region.map_or([0, 0], |r| r.origin))
+                || self.outline.resident_pill.is_none() && !rgba.chunks_exact(4).any(|pixel| pixel[3] != 0)
+            {
                 return None;
             }
         } else if self.outline.polygons.is_empty() {
             return None;
         }
         if matches!(self.layering,Layering::Starting(_) | Layering::Pending) {
-            if real && !rgba.chunks_exact(4).any(|pixel|pixel[3]!=0) {return None;}
             match crate::layered::Layered::new() {
                 Ok(mut layered)=>{
                     let target = capture::Target { hwnd: layered.display(), name: "岛仔分层显示窗口" };
@@ -1327,8 +1340,8 @@ impl Window {
         let r = (px(region.0), px(region.1), px(region.0 + region.2), px(region.1 + region.3));
         // 仅在拖动进入感应区后扩大 OLE 接收区域，避免普通点击改变透明窗口裁剪。
         let hold = CLICK_THROUGH_HOLD.get();
-        let temporary_passthrough = hold.hwnd == self.hwnd && (hold.key_down || hold.active)
-            && ClickThroughHold::sync(hold.key_down && hold.key.is_some_and(|key| unsafe {
+        let temporary_passthrough = hold.hwnd == self.hwnd && (hold.key.is_some() || hold.active)
+            && ClickThroughHold::sync(hold.key.is_some_and(|key| unsafe {
                 GetAsyncKeyState(i32::from(key.virtual_key())) < 0
             }), any_mouse_button_down());
         let button_down=unsafe{GetAsyncKeyState(VK_LBUTTON.0 as i32)<0 || GetAsyncKeyState(VK_RBUTTON.0 as i32)<0};
@@ -1446,7 +1459,9 @@ impl Window {
         if self.opaque_surface {
             if let Some(shapes)=glass.filter(|g|!g.is_empty()) {self.outline.set_shapes(shapes,ppp);}
             self.outline.resident_pill = match resident_clip.and_then(|shapes| shapes.first()) {
-                Some(crate::app::GlassShape::Round(rect, _)) => Some(*rect * ppp),
+                Some(crate::app::GlassShape::Round(rect, _)
+                    | crate::app::GlassShape::Notch { rect, .. }
+                    | crate::app::GlassShape::Docked { rect, .. }) => Some(*rect * ppp),
                 _ => None,
             };
         }
@@ -1792,6 +1807,17 @@ mod tests {
                 let complete = native.outline.frame.clone();
                 assert_eq!(native.present_readback([32, 16], &complete, None), Some(false));
                 assert!(!native.outline.active, "完整的透明帧恢复后重新使用原始 alpha");
+                let Layering::Active(layered)=&native.layering else {panic!("分层窗口应可用")};
+                DestroyWindow(layered.display()).unwrap();
+                assert_eq!(native.present_readback([32,16], &complete, None),Some(true),"相同画面也须重建丢失的显示窗口");
+                let Layering::Active(layered)=&native.layering else {panic!("分层窗口应已恢复")};
+                assert!(IsWindow(layered.display()).as_bool());
+                let notch=[GlassShape::Notch { rect:Rect::from_min_max(pos2(3.,1.),pos2(28.,14.)),flare:2.,flare_h:2.,radius:4. }];
+                native.update((0.,0.,32.,16.),(3.,1.,25.,13.),None,None,Some(&notch),false,1.,false,false,Some(&notch));
+                assert_eq!(native.present_readback([32,16], &clipped, None),None,"刘海也须拒收只剩左上角的残帧");
+                assert_eq!(native.present_readback([32,16], &complete, None),Some(false));
+                update(&mut native);
+                assert_eq!(native.present_readback([32,16], &[0;32*16*4], None),None,"过渡中的空帧不能替换有效画面");
             }
             *hit().lock().unwrap_or_else(|e|e.into_inner())=saved;
             let _=DestroyWindow(hwnd);
@@ -2205,7 +2231,13 @@ mod tests {
             let point=|x:i32,y:i32|LPARAM((((rect.top+y) as u32)<<16|((rect.left+x) as u16 as u32)) as isize);
             assert_eq!(SendMessageW(hwnd,WM_NCHITTEST,WPARAM(0),point(500,80)).0,HTTRANSPARENT as isize,"感应区中的普通点击仍须穿透");
             assert_eq!(SendMessageW(hwnd,WM_NCHITTEST,WPARAM(0),point(320,15)).0,HTCLIENT as isize,"岛体本身仍可交互");
+            CLICK_THROUGH_HOLD.set(ClickThroughHold { hwnd, ..Default::default() });
+            ClickThroughHold::sync(true,false);
+            let during=SendMessageW(hwnd,WM_NCHITTEST,WPARAM(0),point(320,15)).0;
+            ClickThroughHold::sync(false,false);
+            CLICK_THROUGH_HOLD.set(ClickThroughHold::default());
             let _=DestroyWindow(hwnd);*hit().lock().unwrap_or_else(|e|e.into_inner())=saved;
+            assert_eq!(during,HTTRANSPARENT as isize,"按住穿透键时岛体不能继续声明命中");
         }
     }
 
@@ -2229,6 +2261,13 @@ mod tests {
                     native.layering = Layering::Active(layered);
                     display
                 });
+                CLICK_THROUGH_HOLD.set(ClickThroughHold { hwnd: island, ..Default::default() });
+                assert!(ClickThroughHold::sync(true, false));
+                assert!(native.holding_through_strip(), "按住穿透键时不能激活悬停展开");
+                assert!(ClickThroughHold::sync(false, true));
+                assert!(native.holding_through_strip(), "先松热键也要等底层鼠标操作完成");
+                assert!(!ClickThroughHold::sync(false, false));
+                assert!(!native.holding_through_strip());
                 native.update(region,(0.0,0.0,0.0,0.0),None,None,None,false,1.0,false,false,None);
                 let display_stayed_visible = display.is_none_or(|hwnd| IsWindowVisible(hwnd).as_bool());
                 let center=find(120,84);
