@@ -1758,12 +1758,20 @@ fn about_sponsor(ui:&mut egui::Ui){
     let tint=settings_color(ui.ctx(),Color32::from_rgb(56,47,77),Color32::from_rgb(240,235,255));
     settings_card(ui,|ui|{
         ui.horizontal(|ui|{
-            ui.add(egui::Image::new(egui::include_image!("../assets/support/black-cat.svg")).fit_to_exact_size(egui::vec2(40.0,40.0)));
+            ui.add(egui::Image::new(egui::include_image!("../assets/support/ai-membership.svg")).fit_to_exact_size(egui::vec2(40.0,40.0)));
             ui.add_space(2.0);
-            ui.vertical(|ui|{
+            let width=ui.available_width()-100.0-ui.spacing().item_spacing.x;
+            ui.allocate_ui_with_layout(egui::vec2(width,40.0),egui::Layout::top_down(egui::Align::Min).with_main_align(egui::Align::Center),|ui|{
                 ui.spacing_mut().item_spacing.y=2.0;
-                ui.label(egui::RichText::new(crate::tr!("AI 自助充值小站", "AI Top-ups")).size(16.0).strong());
-                ui.label(egui::RichText::new(crate::tr!("黑猫404 · 友情赞助", "Black Cat 404 · Sponsor")).size(12.0).color(accent));
+                ui.spacing_mut().interact_size.y=19.0;
+                ui.horizontal_wrapped(|ui|{
+                    ui.label(egui::RichText::new(crate::tr!("AI 会员订阅", "AI Subscriptions")).size(16.0).strong());
+                    egui::Frame::new().fill(tint).corner_radius(5.0).inner_margin(egui::Margin::symmetric(6,2)).show(ui,|ui|{
+                        ui.label(egui::RichText::new(crate::tr!("黑猫404 · 友情赞助", "Black Cat 404 · Sponsor")).size(11.0).color(accent));
+                    });
+                });
+                let hint=settings_color(ui.ctx(),Color32::from_gray(185),Color32::from_gray(85));
+                ui.label(egui::RichText::new(crate::tr!("涵盖 GPT、Gemini 等主流 AI 会员订阅", "Includes GPT, Gemini and more")).size(12.0).color(hint));
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
                 let label=egui::RichText::new(crate::tr!("进入店铺 ↗", "Visit shop ↗")).size(13.0).color(accent);
