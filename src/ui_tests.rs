@@ -2772,6 +2772,62 @@ fn music_clients_keep_lyrics_across_two_repeat_cycles(){
 }
 
 #[test]
+fn music_launcher_opens_only_the_selected_app_and_yields_to_playback(){
+    use crate::{app::Cmd,music_launcher::Launcher};
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.app.settings.pet=false;
+    h.app.show_page(0);
+    h.hover(H::local(210.0,45.0),1.0);
+    h.click_text("打开应用列表");
+    assert!(h.cmds.contains(&Cmd::Open("shell:AppsFolder".into())));
+    for count in [1,8,7] {
+        h.app.music_launcher=Launcher::sample(count);
+        // 切换应用数量后，等上一帧的命中区域更新。
+        h.hover(H::local(210.0,45.0),0.1);
+        let mut last=0.0;
+        for index in 0..count {
+            let button=h.ctx.read_response(egui::Id::new(("card",true,("music-app",index)))).unwrap();
+            assert!(button.rect.left()>last && h.hit.contains_rect(button.rect));
+            last=button.rect.right();
+            h.cmds.clear();
+            h.click(button.rect.center());
+            assert_eq!(h.cmds,vec![Cmd::Open(crate::music_launcher::PLAYERS[index].into())]);
+        }
+    }
+    for playing in [true,false] {
+        h.media=crate::smtc::NowPlaying{source:"QQMusic.exe".into(),title:"歌曲".into(),artist:"歌手".into(),playing,..Default::default()};
+        h.frame(vec![]);h.frame(vec![]);
+        assert!(h.ctx.read_response(egui::Id::new(("card",true,("music-app",0usize)))).is_none());
+        h.cmds.clear();
+        h.click(H::local(210.5,118.0));
+        assert_eq!(h.cmds,vec![Cmd::Media(crate::smtc::Transport::Toggle)]);
+    }
+    h.media=Default::default();
+    h.frame(vec![]);
+    h.cmds.clear();
+    h.click_text("QQ音乐");
+    assert_eq!(h.cmds,vec![Cmd::Open("QQ音乐".into())]);
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore="按需导出本机音乐应用入口，不启动播放器"]
+fn music_launcher_gallery(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let dest=std::path::PathBuf::from(std::env::var_os("DAOZAI_FEATURE_PREVIEW_DIR").unwrap());
+    let mut h=H::new();
+    h.app.settings.pet=false;
+    h.app.music_launcher=crate::music_launcher::Launcher::installed(&h.ctx);
+    h.app.show_page(0);
+    let mut raster=feature_raster();
+    for (name,x,y) in [("music",210.,44.),("music-hover",112.,90.),("music-light",210.,44.)] {
+        if name=="music-light" {h.app.settings.skin=crate::model::Skin::Cream;}
+        shoot_feature(&mut h,&mut raster,&dest,name,50,Some(H::local(x,y)),"2026-11-04");
+    }
+}
+
+#[test]
 fn music_without_a_timeline_does_not_invent_elapsed_time(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
     h.media=crate::smtc::NowPlaying{source:"QQMusic.exe".into(),title:"歌曲".into(),playing:true,playback_type:crate::smtc::MediaKind::Music,..Default::default()};
