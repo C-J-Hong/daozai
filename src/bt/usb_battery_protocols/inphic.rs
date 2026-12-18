@@ -35,18 +35,19 @@ pub(super) fn read_in10(instance: &str) -> Option<(u8, Option<bool>)> {
         return None;
     }
     let mut handle = collection.open_read_only()?;
+    let fa60 = instance.strip_prefix("usb:").unwrap_or(instance).starts_with("USB\\VID_1D57&PID_FA60\\");
     let deadline = Instant::now() + PASSIVE_TIMEOUT;
     while Instant::now() < deadline {
         let reply = handle.read(deadline)?;
-        if let Some(reading) = parse_in10(&reply) {
+        if let Some(reading) = parse_passive(&reply, fa60) {
             return Some(reading);
         }
     }
     None
 }
 
-fn parse_in10(report: &[u8]) -> Option<(u8, Option<bool>)> {
-    if report.len() != REPORT_LEN {
+fn parse_passive(report: &[u8], fa60: bool) -> Option<(u8, Option<bool>)> {
+    if report.len() != REPORT_LEN || (report[1] == 0x41) != fa60 {
         return None;
     }
     match report {
@@ -64,6 +65,10 @@ fn parse_in10(report: &[u8]) -> Option<(u8, Option<bool>)> {
 }
 
 pub(super) fn read_om6239(instance: &str) -> NativeRead {
+    // 只在已核对的接收器上发出电量和型号查询。
+    if !instance.strip_prefix("usb:").unwrap_or(instance).starts_with("USB\\VID_32C2&PID_0027\\") {
+        return NativeRead::default();
+    }
     let mut matches = usb_hid::collections(instance).into_iter().filter(|c| {
         (c.interface, c.usage_page, c.usage) == (Some(2), 0xff0f, 0x0001)
             && c.input_len == OM6239_INPUT_LEN
@@ -147,7 +152,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn inphic_in6_does_not_cross_match_shared_receivers() {
+        let in6 = [3, 0x41, 0x40, 1, 100];
+        assert_eq!(parse_passive(&in6, true), Some((100, Some(false))));
+        assert_eq!(parse_passive(&in6, false), None);
+        assert_eq!(parse_passive(&[3, 0x93, 0x40, 1, 74], true), None);
+        assert_eq!(parse_passive(&[3, 0x41, 0x40, 3, 73], true), Some((73, Some(true))));
+        assert_eq!(parse_passive(&[3, 0x41, 0x40, 1, 101], true), None);
+        for code in [0x55, 0x10, 0x4e] {
+            assert_eq!(parse_passive(&[3, code, 0x40, 1, 74], true), None);
+        }
+    }
+
+    #[test]
     fn inphic_in10_parses_captured_reports_and_rejects_noise() {
+        let parse_in10 = |report: &[u8]| parse_passive(report, false);
         // Windows 11 实测 1D57:FA65 抓包样本（50%，未充电）。
         assert_eq!(
             parse_in10(&[0x03, 0x93, 0x40, 0x01, 0x32]),
@@ -163,11 +182,6 @@ mod tests {
             Some((80, Some(true)))
         );
         assert_eq!(parse_in10(&[0x03, 0x95, 0x40, 0x00, 0x00]), Some((0, None)));
-        // 英菲克 IN6（1D57:FA60）实测广播：100%，未充电。
-        assert_eq!(
-            parse_in10(&[0x03, 0x41, 0x40, 0x01, 0x64]),
-            Some((100, Some(false)))
-        );
 
         assert_eq!(parse_in10(&[0x04, 0x93, 0x40, 0x01, 0x32]), None);
         assert_eq!(parse_in10(&[0x03, 0x80, 0x40, 0x01, 0x32]), None);

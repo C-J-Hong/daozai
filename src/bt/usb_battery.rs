@@ -460,7 +460,8 @@ mod tests {
         battery.poll(&mut devices, now + FRESH_FOR + Duration::from_secs(1), |_| true);
         assert_eq!(devices[0].name, "英菲克 INX SE");
         assert_eq!(devices[0].battery, None);
-        assert_eq!(devices[0].icon_kind(), DeviceKind::Receiver24G);
+        // 过期只隐藏电量，识别到的鼠标仍保留型号和图标。
+        assert_eq!(devices[0].icon_kind(), DeviceKind::Mouse);
     }
 
     #[test]
