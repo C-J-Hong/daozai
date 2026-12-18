@@ -20,7 +20,7 @@ pub(crate) enum Target {
     WirelessBattery, IslandAlerts,
     #[cfg(windows)] TrayButton,
     #[cfg(windows)] MouseThrough,
-    TimeFormat, TimeOfDay, ClockSeconds, ResidentDate, CaptureExclusion,
+    ClockTimeZone, TimeFormat, TimeOfDay, ClockSeconds, ResidentDate, CaptureExclusion,
     SystemStatus, InputLanguage, BluetoothConnections, WeChat, WeCom, Feishu, DingTalk,
     QqApps, NotificationText, SyncMailChanges, MailCheckInterval, AutomaticUpdates, CheckUpdates,
 }

@@ -2207,6 +2207,7 @@ pub(crate) fn settings_search_items(tab: usize) -> &'static [(Target, SettingsTe
             (Target::ClickThroughKey, ("鼠标穿透快捷键", "Click-through key"), NO_SEARCH_ALIAS),
             (Target::Theme, ("主题", "Theme"), ("设置页外观|深色模式|暗色模式|深色|暗色|浅色模式|亮色模式|浅色|亮色|跟随系统",
                 "Settings Appearance|Dark mode|Light mode|Dark|Light|Follow system")),
+            (Target::ClockTimeZone, ("时区", "Time Zone"), ("城市时间|世界时钟", "Timezone|World clock")),
             (Target::TimeFormat, ("时间制式", "Time Format"), ("12小时|24小时|12小时制|24小时制|12/24小时制|时钟", "12-hour|24-hour|12/24-hour|Clock")),
             (Target::TimeOfDay, ("时段文字", "Time of Day"), NO_SEARCH_ALIAS),
             (Target::ClockSeconds, ("显示秒数", "Show Seconds"), NO_SEARCH_ALIAS),
@@ -3742,6 +3743,24 @@ impl App {
                         });
                         settings_label(ui,crate::tr!("时间日期格式", "Date & Time"));
                         settings_card(ui,|ui|{
+                            let system=crate::tr!("跟随系统", "System");
+                            let zone_label=if self.settings.clock_timezone.is_empty(){system}else{crate::timezones::timezone_name(&self.settings.clock_timezone).unwrap_or(&self.settings.clock_timezone)}.to_owned();
+                            settings_search_focus::row(ui, Target::ClockTimeZone, |ui| settings_control_row(ui,crate::tr!("时区", "Time Zone"),56.0,|ui|{
+                                egui::ComboBox::from_id_salt("clock-timezone").selected_text(zone_label).width(ui.available_width().min(210.0))
+                                    .close_behavior(egui::popup::PopupCloseBehavior::CloseOnClickOutside)
+                                    .show_ui(ui,|ui|{
+                                        let mut zone=None;
+                                        if ui.selectable_label(self.settings.clock_timezone.is_empty(),system).clicked(){zone=Some(String::new());}
+                                        ui.separator();
+                                        if let Some(city)=crate::timezones::timezone_search(ui,ui.make_persistent_id("clock-timezone-search"),&self.settings.clock_timezone){zone=Some(city.zone.to_owned());}
+                                        if let Some(zone)=zone{
+                                            self.settings.clock_timezone=zone;
+                                            ui.memory_mut(|memory|memory.close_popup());
+                                            ctx.request_repaint_of(egui::ViewportId::ROOT);
+                                        }
+                                    }).response
+                            }));
+                            ui.separator();
                             settings_search_focus::row(ui, Target::TimeFormat, |ui| settings_control_row_right(ui,crate::tr!("时间制式", "Time Format"),|ui|{settings_segmented(ui,&mut self.settings.clock_12h,&[(false,crate::tr!("24 小时", "24-hour")),(true,crate::tr!("12 小时", "12-hour"))],72.0);}));
                             settings_search_focus::row(ui, Target::TimeOfDay, |ui| settings_control_row_right(ui,crate::tr!("时段文字", "Time of Day"),|ui|{settings_segmented(ui,&mut self.settings.clock_period,&[(0,crate::tr!("不显示", "Hidden")),(1,crate::tr!("上午 / 下午", "AM / PM")),(2,crate::tr!("详细时段", "Detailed"))],72.0);}));
                             if self.settings.clock_period==2 {settings_hint(ui,crate::tr!("详细时段：凌晨、上午、中午、下午、傍晚、晚上", "Detailed labels include early morning, morning, noon, afternoon, evening, and night."));}
