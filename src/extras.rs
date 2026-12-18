@@ -2500,6 +2500,7 @@ impl App {
         if !self.settings_open{
             if self.window_layout().close(){release_support_images(ctx);}
             release_support_codes(ctx);
+            self.music_picker.open=false;
             self.weather_source.close();
         }
         self.updates.poll(ctx);
@@ -3284,6 +3285,7 @@ impl App {
                                 if setting_number(ui,crate::tr!("时间偏移", "Timing Offset"),&mut advance,-5.0,5.0,crate::tr!(" 秒", " sec"),0.1){self.settings.lyric_delay_ms=(-advance*1000.0).round()as i32;}
                                 settings_hint(ui,crate::tr!("歌词和歌声对不上时调整：正数提前，负数延后；默认提前 0.35 秒。", "Use positive values to show lyrics sooner and negative values to delay them. Default: 0.35 seconds sooner."));
                             });
+                            self.music_launcher.settings(ui,&mut self.settings,&mut self.music_picker);
                         });
                     }
                     2=>{
@@ -3831,6 +3833,9 @@ impl App {
                     self.plugins.market_return_top(ui,&_scroll_output);
                 }
             });
+            if self.settings_open && self.settings_tab==1 && self.module_on(crate::app::MUSIC_PAGE) {
+                self.music_picker.dialog_for(ctx,&mut self.settings,Some(&mut self.music_launcher));
+            } else { self.music_picker.open=false; }
             self.avoidance.dialog(ctx,&mut self.settings);
             if before!=format!("{:?}",self.settings){self.settings.save();}
             ctx.set_style(original_style);

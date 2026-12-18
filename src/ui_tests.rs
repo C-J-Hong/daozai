@@ -2779,8 +2779,11 @@ fn music_launcher_opens_only_the_selected_app_and_yields_to_playback(){
     h.app.settings.pet=false;
     h.app.show_page(0);
     h.hover(H::local(210.0,45.0),1.0);
-    h.click_text("打开应用列表");
-    assert!(h.cmds.contains(&Cmd::Open("shell:AppsFolder".into())));
+    h.click_text("添加播放器");
+    assert!(h.app.music_picker.open && h.app.settings_tab==1 && h.app.settings_open);
+    assert!(!h.app.avoidance.open);
+    h.app.music_picker.open=false;
+    h.app.settings_open=false;
     for count in [1,8,7] {
         h.app.music_launcher=Launcher::sample(count);
         // 切换应用数量后，等上一帧的命中区域更新。
@@ -2810,6 +2813,101 @@ fn music_launcher_opens_only_the_selected_app_and_yields_to_playback(){
     assert_eq!(h.cmds,vec![Cmd::Open("QQ音乐".into())]);
 }
 
+#[test]
+fn music_launcher_paginates_without_switching_island_pages(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.app.settings.pet=false;
+    h.app.music_launcher=crate::music_launcher::Launcher::sample(8);
+    h.app.show_page(0);
+    h.hover(H::local(210.,46.),1.);
+    let rect=|h:&H,id:&str|h.ctx.read_response(egui::Id::new(("card",true,id))).map(|r|r.rect);
+    assert!(rect(&h,"music-next-page").is_none());
+    assert!(rect(&h,"music-add").unwrap().left()>h.ctx.read_response(egui::Id::new(("card",true,("music-app",7usize)))).unwrap().rect.right());
+    h.app.settings.music_apps=(1..=9).map(|i|(format!("D:/test/Player{i}.exe"),format!("应用{i}"))).collect();
+    h.hover(H::local(210.,46.),0.2);
+    for _ in 0..2{
+        h.click(rect(&h,"music-next-page").unwrap().center());
+        h.hover(H::local(210.,46.),0.1);
+        assert_eq!(h.app.page,0);
+    }
+    assert!(rect(&h,"music-next-page").is_none());
+    h.cmds.clear();
+    h.click_text("应用9");
+    assert_eq!(h.cmds,vec![crate::app::Cmd::Open("D:/test/Player9.exe".into())]);
+    h.app.settings.music_apps.pop();
+    h.hover(H::local(210.,46.),0.1);
+    h.click(rect(&h,"music-prev-page").unwrap().center());
+    h.hover(H::local(210.,46.),0.1);
+    assert!(rect(&h,"music-prev-page").is_none());
+    h.click(rect(&h,"music-add").unwrap().center());
+    assert!(h.app.music_picker.open);
+}
+
+#[cfg(windows)]
+#[test]
+fn music_launcher_picker_adds_removes_and_persists_only_the_player(){
+    use crate::avoidance::Candidate;
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.ctx.set_visuals(egui::Visuals::dark());
+    h.app.music_launcher=crate::music_launcher::Launcher::sample(8);
+    let path=std::env::current_exe().unwrap().to_string_lossy().into_owned();
+    h.app.music_picker.entries=vec![
+        Candidate{path:"C:/Music/QQMusic.exe".into(),name:"QQ音乐".into(),title:"音乐馆".into(),browser:false},
+        Candidate{path:path.clone(),name:"本地播放器".into(),title:"播放列表".into(),browser:false}];
+    h.app.music_picker.open=true;
+    fn draw(h:&mut H,events:Vec<egui::Event>)->egui::FullOutput{
+        h.t+=1./60.;
+        h.ctx.run(egui::RawInput{time:Some(h.t),screen_rect:Some(Rect::from_min_size(Pos2::ZERO,egui::vec2(600.,450.))),events,..Default::default()},|ctx|{
+            egui::CentralPanel::default().show(ctx,|ui|{
+                h.app.music_launcher.settings(ui,&mut h.app.settings,&mut h.app.music_picker);
+            });
+            h.app.music_picker.dialog_for(ctx,&mut h.app.settings,Some(&mut h.app.music_launcher));
+        })
+    }
+    let point=|out:&egui::FullOutput,label:&str|out.shapes.iter().find_map(|s|match &s.shape{
+        egui::Shape::Text(t) if t.galley.text()==label=>Some(t.visual_bounding_rect().center()),_=>None,
+    });
+    let click=|h:&mut H,label:&str|{
+        for _ in 0..5{draw(h,vec![]);}
+        let pos=point(&draw(h,vec![]),label).unwrap_or_else(||panic!("未找到 {label}"));
+        assert!(pos.y<450.);
+        for pressed in [true,false]{draw(h,vec![egui::Event::PointerMoved(pos),egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,pressed,modifiers:Default::default()}]);}
+    };
+    if let Some(dest)=std::env::var_os("DAOZAI_FEATURE_PREVIEW_DIR"){
+        let mut raster=crate::preview_raster::Raster::new(600,450);
+        for _ in 0..20{
+            let frame=draw(&mut h,vec![]);
+            raster.update_textures(&frame.textures_delta);
+            raster.buf.fill([0.1,0.1,0.1,1.0]);
+            raster.draw(&h.ctx.tessellate(frame.shapes,frame.pixels_per_point),frame.pixels_per_point);
+            raster.free_textures(&frame.textures_delta);
+        }
+        let mut rgba=Vec::new();
+        raster.to_rgba8(&mut rgba);
+        image::save_buffer(std::path::PathBuf::from(dest).join("music-picker.png"),&rgba,600,450,image::ColorType::Rgba8).unwrap();
+    }
+    for _ in 0..4{draw(&mut h,vec![]);}
+    let out=draw(&mut h,vec![]);
+    assert!(point(&out,"已自动识别").is_some() && point(&out,"全部添加").is_none());
+    click(&mut h,"本地播放器");
+    click(&mut h,"添加");
+    assert!(!h.app.music_picker.open && h.app.settings.avoid_apps.is_empty());
+    assert_eq!(h.app.settings.music_apps,[(path.clone(),"本地播放器".into())]);
+    assert!(h.app.music_launcher.reason(&h.app.settings,&path.to_uppercase()).is_some());
+    h.app.settings.save();
+    assert_eq!(crate::model::Settings::load().music_apps,h.app.settings.music_apps);
+    h.app.settings.pet=false;
+    h.app.show_page(0);
+    h.hover(H::local(210.,46.),1.);
+    h.cmds.clear();
+    h.click_text("本地播放器");
+    assert_eq!(h.cmds,vec![crate::app::Cmd::Open(path.into())]);
+    click(&mut h,"移除");
+    assert!(h.app.settings.music_apps.is_empty());
+}
+
 #[cfg(windows)]
 #[test]
 #[ignore="按需导出本机音乐应用入口，不启动播放器"]
@@ -2821,10 +2919,15 @@ fn music_launcher_gallery(){
     h.app.music_launcher=crate::music_launcher::Launcher::installed(&h.ctx);
     h.app.show_page(0);
     let mut raster=feature_raster();
-    for (name,x,y) in [("music",210.,44.),("music-hover",112.,90.),("music-light",210.,44.)] {
+    for (name,x,y) in [("music",210.,44.),("music-hover",102.,90.),("music-light",210.,44.)] {
         if name=="music-light" {h.app.settings.skin=crate::model::Skin::Cream;}
         shoot_feature(&mut h,&mut raster,&dest,name,50,Some(H::local(x,y)),"2026-11-04");
     }
+    h.app.settings.skin=crate::model::Skin::Classic;
+    h.app.settings.music_apps=["MusicBee","AIMP","foobar2000"].iter().map(|name|(format!("D:/test/{name}.exe"),name.to_string())).collect();
+    shoot_feature(&mut h,&mut raster,&dest,"music-more",35,Some(H::local(210.,44.)),"2026-11-04");
+    h.click(H::local(367.,47.));
+    shoot_feature(&mut h,&mut raster,&dest,"music-second",35,Some(H::local(210.,44.)),"2026-11-04");
 }
 
 #[test]

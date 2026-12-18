@@ -102,7 +102,10 @@ impl App {
     pub(crate) fn page_music(&mut self, c: &Card, _env: &Env, cmds: &mut Vec<Cmd>) {
         let np=self.media.clone();
         if np.title.is_empty() {
-            self.music_launcher.draw(c,cmds);
+            if self.music_launcher.draw(c,&self.settings,cmds) {
+                self.open_page_settings(crate::app::MUSIC_PAGE);
+                self.music_picker.show(c.ui.ctx());
+            }
             return;
         }
         let with_lyrics=self.show_lyrics;

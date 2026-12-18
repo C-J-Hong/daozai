@@ -14,7 +14,7 @@ pub(super) struct Grant {
 impl Grant {
     fn from_path(path: &Path) -> Result<Self> {
         let selected = source_read::open_local_file(path, &AtomicBool::new(false))?;
-        let target = if extension(path, "lnk") { shortcut_target(path)? } else { path.to_path_buf() };
+        let target = if extension(path, "lnk") { crate::system::shortcut_target(path)? } else { path.to_path_buf() };
         if !extension(&target, "exe") {
             return Err(fail("请选择本机 EXE 或指向本机 EXE 的无参数快捷方式"));
         }
@@ -41,33 +41,6 @@ impl Grant {
 #[cfg(windows)]
 fn extension(path: &Path, expected: &str) -> bool {
     path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case(expected))
-}
-
-#[cfg(windows)]
-fn shortcut_target(path: &Path) -> Result<PathBuf> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows::{
-        core::{Interface, PCWSTR},
-        Win32::{
-            System::Com::{CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ},
-            UI::Shell::{IShellLinkW, ShellLink, SLGP_RAWPATH},
-        },
-    };
-    let path: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
-    let mut target = vec![0; 32768];
-    let mut arguments = [0; 2];
-    unsafe {
-        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
-        link.cast::<IPersistFile>()?.Load(PCWSTR(path.as_ptr()), STGM_READ)?;
-        link.GetArguments(&mut arguments)?;
-        if arguments[0] != 0 {
-            return Err(fail("请选择无启动参数的本机应用快捷方式"));
-        }
-        link.GetPath(&mut target, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32)?;
-    }
-    let end = target.iter().position(|&code| code == 0).filter(|&end| end > 0)
-        .ok_or_else(|| fail("快捷方式没有可用的本机目标"))?;
-    Ok(String::from_utf16(&target[..end])?.into())
 }
 
 #[cfg(windows)]
