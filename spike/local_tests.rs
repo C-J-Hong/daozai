@@ -168,7 +168,7 @@ fn launch_app_drop_requires_an_active_plugin_and_saves_at_most_twenty_four_apps(
         "dataVersion": 1, "permissions": {}, "settings": [],
     }).to_string())?;
     let paths = (0..=MAX_LAUNCH_APPS).map(|n| dir.join(format!("app-{n}.exe"))).collect::<Vec<_>>();
-    // Dropping only registers local targets. These placeholder files must never be executed.
+    // 拖入只登记本地目标，测试占位文件不能执行。
     for path in &paths {
         fs::write(path, b"app-drop fixture")?;
     }

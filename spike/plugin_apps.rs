@@ -85,8 +85,8 @@ impl LocalPlugins {
         })
     }
 
-    /// Handle only a drop on the active plugin page. Other formats may still
-    /// be handled by the plugin's ordinary file drop handler.
+    /// 仅在当前插件页接收拖放，
+    /// 其他格式留给已有的文件拖放处理。
     pub(crate) fn try_drop_launch_apps(&mut self, plugin: &str, paths: &[PathBuf]) -> Option<Result<()>> {
         if paths.is_empty() || !self.accepts_launch_app_drop(plugin) {
             return None;
@@ -137,7 +137,7 @@ impl LocalPlugins {
             record.launch_apps.remove(key);
         }
         self.put(plugin, record)?;
-        // Keep the existing layout visible while the refreshed list is computed.
+        // 刷新期间保留原布局。
         if let Some(job) = self.jobs.get(plugin) {
             job.cancelled.store(true, Ordering::Release);
         }

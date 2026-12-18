@@ -304,7 +304,8 @@ impl App {
         for device in next.iter().filter(|d|d.connected) {self.wireless_seen_at.entry(device.id.clone()).or_insert(now);}
         self.wireless_fx.retain(|id,_|next.iter().any(|d|d.connected&&d.id==*id));
         self.wireless_alerted.retain(|_,at|now-*at<600.0);
-        for device in next.iter().filter(|d|d.connected&&!stale(d)) {
+        // USB 接收器沿用原来的提示路径，避免启用桥接后重复提醒。
+        for device in next.iter().filter(|d|d.connected&&!d.id.starts_with("usb:")&&!stale(d)) {
             let Some(r)=device.reading.as_ref() else {continue};
             let fx=self.wireless_fx.entry(device.id.clone()).or_default();
             let was=fx.last_charge;

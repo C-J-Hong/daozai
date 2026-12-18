@@ -1,4 +1,4 @@
-//! Typed, bounded external-device output. No filesystem, process or HID access.
+//! 限制外部设备输出的类型和大小，不访问文件、进程或 HID。
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;

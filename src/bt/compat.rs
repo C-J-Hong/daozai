@@ -207,7 +207,7 @@ pub struct Store {
     package: Arc<Mutex<Option<Arc<Package>>>>,
     #[cfg(windows)] component: Option<super::halo_component::Component>,
     #[cfg(windows)] request: Arc<Mutex<Option<MatchRequest>>>,
-    usb: Arc<Mutex<Option<(std::time::Instant, Vec<String>)>>>,
+    usb: Arc<Mutex<Option<(std::time::Instant, Arc<[String]>)>>>,
 }
 
 #[cfg(windows)]
@@ -254,11 +254,11 @@ impl Store {
             .clone()
     }
 
-    /// Reuse the USB worker's complete inventory; plugins do not enumerate hardware on UI frames.
+    /// 复用 USB 工作线程的设备列表，界面绘制时无需枚举硬件。
     pub(crate) fn set_usb_instances(&self, instances: Vec<String>, now: std::time::Instant) {
-        *self.usb.lock().unwrap_or_else(|error|error.into_inner())=Some((now,instances));
+        *self.usb.lock().unwrap_or_else(|error|error.into_inner())=Some((now,instances.into()));
     }
-    pub(crate) fn usb_instances_at(&self, now: std::time::Instant)->Vec<String> {
+    pub(crate) fn usb_instances_at(&self, now: std::time::Instant)->Arc<[String]> {
         self.usb.lock().unwrap_or_else(|error|error.into_inner()).as_ref()
             .filter(|(at,_)|now.saturating_duration_since(*at)<=std::time::Duration::from_secs(6))
             .map(|(_,instances)|instances.clone()).unwrap_or_default()

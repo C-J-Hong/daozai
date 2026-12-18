@@ -1,5 +1,5 @@
-//! Native presentation for bounded external device providers.
-//! Only consumes authorized SDK snapshots and the existing USB worker's inventory.
+//! 在无线设备页显示外部电量来源。
+//! 只使用已授权的插件快照和现有 USB 工作线程的设备列表。
 use super::{BatteryReading,BatterySource,Device,DeviceKind};
 use crate::sdk_spike::local::PluginWirelessDevice;
 use chrono::{DateTime,Utc};
@@ -43,16 +43,16 @@ fn native_instance(device:&Device)->Option<&str> {
 fn same_model(a:&str,b:&str)->bool {
     let clean=|name:&str|name.chars().filter(|c|c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
     let (a,b)=(clean(a),clean(b));
-    a.chars().count().min(b.chars().count())>=5&&(a==b||a.contains(&b)||b.contains(&a))
+    a.chars().count()>=5&&a==b
 }
 
-/// Called on UI snapshots, so source age expires even between 60-second JS refreshes.
-/// Each logical device remains in its plugin namespace. Never borrow a reading
-/// from an ambiguous shared receiver merely because its VID/PID matches.
+/// 在界面刷新时核对时效，脚本两次刷新之间也能及时标记过期。
+/// 各插件的逻辑设备分开标识。
+/// 共享接收器只匹配 VID/PID 时不能借用其他设备的电量。
 pub(crate) fn merge<'a>(devices:&mut Vec<Device>,sources:impl IntoIterator<Item=(&'a str,&'a str,&'a [PluginWirelessDevice])>,
     instances:&[String],utc:DateTime<Utc>,now:Instant) {
-    // The currently authorized sources are authoritative, including an empty
-    // set after unload or grant revocation. Never retain a previous plugin card.
+    // 仅保留当前已授权的来源。
+    // 卸载或撤销授权后清除旧卡片。
     devices.retain(|device|!device.id.starts_with("plugin:"));
     let native_count=devices.len();
     let mut hidden=BTreeSet::new();
@@ -70,7 +70,7 @@ pub(crate) fn merge<'a>(devices:&mut Vec<Device>,sources:impl IntoIterator<Item=
             let budget=Duration::from_secs(record.fresh_for_seconds as u64);
             let connection_age=age(record.connection_checked_at_utc.as_deref(),utc);
             let measurement_age=age(record.measured_at_utc.as_deref(),utc);
-            // Keep a clearly marked recent history, not permanent entries from a disk cache.
+            // 只保留有明确标记的近期记录。
             if ![connection_age,measurement_age].into_iter().flatten().any(|age|age<=KEEP_FOR) {continue;}
             let instance=physical_instance(record,instances);
             let connected=instance.is_some()&&record.online&&connection_age.is_some_and(|age|age<=budget);
@@ -94,6 +94,7 @@ pub(crate) fn merge<'a>(devices:&mut Vec<Device>,sources:impl IntoIterator<Item=
                     !hidden.contains(index)&&native_instance(native).is_some_and(|native|native.eq_ignore_ascii_case(instance))
                         &&native.connected&&!native.stale_at(now)&&native.reading.is_some()
                         &&native.reading.as_ref().is_some_and(|r|r.source!=BatterySource::Plugin)
+                        &&(native.icon_kind()==kind||matches!(native.icon_kind(),DeviceKind::Receiver24G|DeviceKind::Other))
                         &&same_model(&native.name,&record.name)
                 }).collect();
                 if candidates.len()==1 {
@@ -182,6 +183,16 @@ mod tests {
         assert_eq!(devices[0].kind,DeviceKind::Keyboard);
     }
     #[test]
+    fn plugin_similar_model_and_conflicting_kind_keep_native_identity() {
+        let (record,instances,utc,now)=fixture();
+        for (name,kind) in [(format!("{} Pro",record.name),DeviceKind::Keyboard),(record.name.clone(),DeviceKind::Mouse)] {
+            let mut devices=vec![Device{id:format!("usb:{}",instances[0]),name,kind,
+                battery:Some(42),reading:Some(BatteryReading::new(42,BatterySource::UsbReceiver,now,None)),..Default::default()}];
+            merge(&mut devices,[("example.battery","Example source",std::slice::from_ref(&record))],&instances,utc,now);
+            assert_eq!(devices.iter().map(|d|d.battery).collect::<Vec<_>>(),[Some(42),Some(95)]);
+        }
+    }
+    #[test]
     fn plugin_shared_receiver_does_not_borrow_an_ambiguous_native_level() {
         let (record,instances,utc,now)=fixture();
         let native=Device{id:format!("usb:{}",instances[0]),name:"Example shared receiver".into(),kind:DeviceKind::Receiver24G,
@@ -208,7 +219,7 @@ mod tests {
     #[test]
     fn usb_inventory_expires_and_clears_without_extra_hardware_queries() {
         let (_,instances,_,now)=fixture();let store=super::super::compat::Store::default();
-        store.set_usb_instances(instances.clone(),now);assert_eq!(store.usb_instances_at(now),instances);
+        store.set_usb_instances(instances.clone(),now);assert_eq!(&*store.usb_instances_at(now),instances.as_slice());
         assert!(store.usb_instances_at(now+Duration::from_secs(7)).is_empty());
         store.clear_usb_instances();assert!(store.usb_instances_at(now).is_empty());
     }

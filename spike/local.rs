@@ -2602,7 +2602,7 @@ impl LocalPlugins {
         self.tick_features(tasks_on, calendar_on, false, today);
     }
 
-    /// Mirrors the native wireless module. It never grants an external source.
+    /// 跟随无线设备模块开关，授权仍由用户单独授予。
     pub(crate) fn set_wireless_enabled(&mut self, enabled: bool) {
         let was_on=self.live.contains(&Surface::WirelessDevices);
         if was_on && !enabled {

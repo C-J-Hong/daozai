@@ -146,7 +146,7 @@ fn thumbnail(path: &Path, size: i32, flags: windows::Win32::UI::Shell::SIIGBF) -
 #[cfg(windows)]
 pub(crate) fn launcher_icon(path: &Path) -> Option<ColorImage> {
     use windows::Win32::UI::Shell::{SIIGBF_ICONONLY, SIIGBF_RESIZETOFIT};
-    // Keep the shell's large icon, including its transparency, before the canvas scales it down.
+    // 保留系统大图标的透明度，交给画布缩放。
     thumbnail(path, 96, SIIGBF_ICONONLY | SIIGBF_RESIZETOFIT)
         .and_then(|(w, h, pixels)| preview_image(w, h, pixels))
         .or_else(|| shell_icon(path))

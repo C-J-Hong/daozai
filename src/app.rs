@@ -2879,7 +2879,7 @@ impl App {
         if let Some(extra)=self.weather_pill_extra(&ctx){ layout.widen(bar::WEATHER,extra); }
         if resident_day.is_none() && !self.settings.show_clock {layout.hide_clock();}
         let wireless=self.wireless_resident();
-        // Selected wireless devices participate in the transparent-window width request.
+        // 选中的无线设备参与透明窗口宽度计算。
         let wireless_w=self.wireless_bar_width();
         if !wireless.is_empty(){
             layout.append_bluetooth(wireless_w);
@@ -2961,8 +2961,8 @@ impl App {
         #[cfg(all(windows, feature="sdk-js"))]
         let (plugin_drop_hovered, dropped) = {
             self.plugin_file_drop.poll(&self.plugins);
-            // The OLE event already hit this island. The cursor sampled for this frame can
-            // have moved since delivery, and the selected launcher may still be expanding.
+            // OLE 事件已命中岛体，按帧读取的光标位置可能已经变化，
+            // 此时启动器也可能仍在展开。
             let launcher = self.launcher_drop_page(env).filter(|_| hovering_files || !dropped.is_empty()).map(str::to_owned);
             if launcher.is_some() {
                 self.drag_hot = false;

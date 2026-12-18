@@ -1,4 +1,4 @@
-//! Long-press reordering of the root groups in a status canvas.
+//! 长按调整状态画布顶层分组的顺序。
 
 use super::{geometry::Transform, hit::{self, Input, NodeKey}, motion::{num, LiveResult}};
 use crate::plugin_canvas::{Kind, Node, live::Hit};
@@ -147,7 +147,7 @@ impl State {
             return false;
         }
         if after_release.is_some_and(|elapsed| elapsed >= 0.52) {
-            // If the script cannot commit the change, the preview returns to the saved order.
+            // 脚本未能保存时，预览恢复为已保存的顺序。
             gesture.target.clone_from(&gesture.from);
         }
         let to = slots.iter().position(|slot| slot.item == gesture.target).unwrap_or(from);

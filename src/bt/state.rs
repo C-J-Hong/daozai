@@ -32,10 +32,10 @@ pub struct BatteryReading {
     /// None 表示来源没有上报充电状态。
     pub charging:Option<bool>,
     pub approximate:bool,
-    /// Explicit source freshness; a recent observation may still be a cached value.
+    /// 即使时间很近，来源也可能明确标为缓存。
     pub fresh:bool,
     pub fresh_for:Duration,
-    /// The host supplies the installed plugin's name, never a source-provided label.
+    /// 使用已安装插件的名称，不接受数据源指定的标签。
     pub plugin_label:Option<String>,
 }
 impl BatteryReading {

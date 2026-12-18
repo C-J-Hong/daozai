@@ -41,8 +41,8 @@ fn settle(host:&mut LocalPlugins,on:bool) {
 }
 const SCRIPT:&str="function refresh(i){if(i.source.status!=='ready')return {wireless:[]};return JSON.parse(i.source.text);}";
 
-// UI regressions use the actual package, source grant and asynchronous JS path.
-// This helper is compiled only in tests and never populates outputs directly.
+// 界面测试使用真实的插件安装、来源授权和异步脚本流程。
+// 仅在测试中编译，不直接填充输出。
 pub(crate) fn ui_provider(host:&mut LocalPlugins,records:Value) -> Result<()> {
     const UI_ID:&str="test.battery";
     let dir=host.dir.join("ui-provider");fs::create_dir_all(&dir)?;
