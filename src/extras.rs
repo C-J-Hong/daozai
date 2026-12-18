@@ -1758,11 +1758,45 @@ const SUPPORT_RECENT_URI: &str = "support-recent-uri";
 const SUPPORT_WALL_URI: &str = "support-wall-uri";
 const BUNDLED_SUPPORTERS: usize = 108;
 
+fn about_sponsor(ui:&mut egui::Ui){
+    let accent=settings_color(ui.ctx(),Color32::from_rgb(204,188,255),Color32::from_rgb(99,67,168));
+    let tint=settings_color(ui.ctx(),Color32::from_rgb(56,47,77),Color32::from_rgb(240,235,255));
+    settings_card(ui,|ui|{
+        ui.horizontal(|ui|{
+            ui.add(egui::Image::new(egui::include_image!("../assets/support/ai-membership.svg")).fit_to_exact_size(egui::vec2(40.0,40.0)));
+            ui.add_space(2.0);
+            let width=ui.available_width()-100.0-ui.spacing().item_spacing.x;
+            ui.allocate_ui_with_layout(egui::vec2(width,40.0),egui::Layout::top_down(egui::Align::Min).with_main_align(egui::Align::Center),|ui|{
+                ui.spacing_mut().item_spacing.y=2.0;
+                ui.label(egui::RichText::new(crate::tr!("AI会员订阅自助充值小站", "AI Subscription Top-ups")).size(16.0).strong());
+                let hint=settings_color(ui.ctx(),Color32::from_gray(185),Color32::from_gray(85));
+                ui.label(egui::RichText::new(crate::tr!("低价代充，友情赞助", "Low-cost top-ups · Sponsored")).size(12.0).color(hint));
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
+                let label=egui::RichText::new(crate::tr!("进入店铺 ↗", "Visit shop ↗")).size(13.0).color(accent);
+                let button=egui::Button::new(label).fill(tint).corner_radius(8.0);
+                let url="https://www.16688.com.cn/shop/S431810";
+                if ui.add_sized([100.0,32.0],button).on_hover_text(url).clicked(){
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                }
+            });
+        });
+    });
+}
+
 fn support_author(ui:&mut egui::Ui, supporters: &mut crate::supporters::State){
     supporters.refresh(ui.ctx());
-    let snapshot = supporters.snapshot();
     let wall_id = egui::Id::new("support-author-wall");
-    if ui.ctx().data(|data| data.get_temp::<bool>(wall_id).unwrap_or(false)) {
+    let wall=ui.ctx().data(|data|data.get_temp::<bool>(wall_id).unwrap_or(false));
+    let id=egui::Id::new("support-author-open");
+    let open=ui.ctx().data(|data|data.get_temp::<bool>(id).unwrap_or(false));
+    if !wall && !open {
+        about_sponsor(ui);
+    }
+    settings_label(ui,crate::tr!("支持作者", "Support the Developer"));
+    settings_card(ui,|ui|{
+    let snapshot = supporters.snapshot();
+    if wall {
         release_support_image(ui.ctx(), SUPPORT_RECENT_URI);
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(crate::tr!("感谢墙", "Supporters")).size(17.0).strong());
@@ -1782,9 +1816,10 @@ fn support_author(ui:&mut egui::Ui, supporters: &mut crate::supporters::State){
         return;
     }
     release_support_image(ui.ctx(), SUPPORT_WALL_URI);
-    let id=egui::Id::new("support-author-open");
-    let open=ui.ctx().data(|data|data.get_temp::<bool>(id).unwrap_or(false));
-    if !open {release_support_codes(ui.ctx());}
+    if !open {
+        release_support_codes(ui.ctx());
+        ui.spacing_mut().item_spacing.y=6.0;
+    }
     let dark=ui.visuals().dark_mode;
     ui.scope(|ui|{
     if !open {
@@ -1833,10 +1868,9 @@ fn support_author(ui:&mut egui::Ui, supporters: &mut crate::supporters::State){
     if ui.add_sized([ui.available_width(),32.0],button).clicked(){
         ui.ctx().data_mut(|data|data.insert_temp(id,!open));
     }
-    ui.add_space(if open{4.0}else{7.0});
+    if open {ui.add_space(4.0);}
     ui.label(egui::RichText::new(crate::tr!("完全自愿 · 感谢每一份支持 · 不影响功能使用", "Contributions are optional. Thank you for your support.")).size(11.0).color(ui.visuals().weak_text_color()));
     if !open {
-        ui.add_space(4.0);
         ui.separator();
         let count = snapshot.map_or(BUNDLED_SUPPORTERS, |data| data.count);
         ui.label(crate::tr!("已有 {count} 位朋友请岛仔喝过咖啡", "{count} people have supported Daozai";));
@@ -1856,6 +1890,7 @@ fn support_author(ui:&mut egui::Ui, supporters: &mut crate::supporters::State){
     } else {
         release_support_image(ui.ctx(), SUPPORT_RECENT_URI);
     }
+    });
 }
 
 fn add_support_image(ui: &mut egui::Ui, image: egui::Image<'_>, key: &str) {
@@ -3805,6 +3840,7 @@ impl App {
                     _=>{
                         settings_label(ui,crate::tr!("岛仔 Daozai", "Daozai"));
                         settings_card(ui,|ui|{
+                            ui.spacing_mut().item_spacing.y=5.0;
                             ui.horizontal(|ui|{
                                 ui.label(egui::RichText::new(crate::tr!("版本 {}", "Version {}";env!("CARGO_PKG_VERSION"))).size(13.0));
                                 ui.add_space(8.0);
@@ -3819,17 +3855,18 @@ impl App {
                             });
                             ui.label(egui::RichText::new(crate::tr!("桌面顶部的音乐、专注、提醒与日程小助手。", "Music, focus timers, alerts, and your calendar at the top of your desktop.")).size(12.0).color(settings_color(ctx,Color32::from_gray(180),Color32::from_gray(75))));
                             ui.horizontal_wrapped(|ui|{
+                                ui.spacing_mut().button_padding.x=6.0;
+                                ui.spacing_mut().item_spacing.x=6.0;
                                 if ui.button(crate::tr!("打开本地数据目录", "Open Data Folder")).clicked(){self.pending.push(Cmd::Open(crate::model::config_dir()));}
                                 if ui.button(crate::tr!("收集诊断", "Collect Diagnostics")).clicked(){
                                     // 另起 `daozai.exe --collect-diagnostics`：在新窗口里收集，诊断包保存到桌面并自动选中。
                                     if crate::diagnostics_tool::launch().is_err(){self.say(crate::tr!("无法启动诊断收集，请从开始菜单打开「收集岛仔诊断」", "Could not open diagnostics. Launch Daozai Diagnostics from the Start menu."));}
                                 }
                                 ui.label(egui::RichText::new(crate::tr!("设备图标：Solar Icons · 480 Design", "Device icons: Solar Icons · 480 Design")).size(11.0).color(settings_color(ctx,Color32::from_gray(150),Color32::from_gray(105))));
-                                ui.hyperlink_to("CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/");
+                                ui.hyperlink_to(egui::RichText::new("CC BY 4.0").size(11.0), "https://creativecommons.org/licenses/by/4.0/");
                             });
                         });
-                        settings_label(ui,crate::tr!("支持作者", "Support the Developer"));
-                        settings_card(ui,|ui|support_author(ui,&mut self.supporters));
+                        support_author(ui,&mut self.supporters);
                     }
                     }
                 });

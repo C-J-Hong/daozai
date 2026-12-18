@@ -9633,9 +9633,11 @@ fn about_support_preview() {
     std::fs::create_dir_all(&dest).unwrap();
     let mut h=H::new();h.app.open_settings();h.app.settings_tab=9;h.ctx.set_embed_viewports(false);
     let output=std::sync::Arc::new(std::sync::Mutex::new(None));let capture=output.clone();
+    let events=std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));let input=events.clone();
     egui::Context::set_immediate_viewport_renderer(move|ctx,mut viewport|{
         let id=viewport.ids.this;
         let raw=egui::RawInput{viewport_id:id,screen_rect:Some(Rect::from_min_size(Pos2::ZERO,egui::vec2(690.0,560.0))),
+            events:std::mem::take(&mut *input.lock().unwrap()),
             viewports:std::iter::once((id,egui::ViewportInfo{native_pixels_per_point:Some(1.0),..Default::default()})).collect(),..Default::default()};
         *capture.lock().unwrap()=Some(ctx.run(raw,|ctx|(viewport.viewport_ui_cb)(ctx)));
     });
@@ -9657,19 +9659,32 @@ fn about_support_preview() {
                 image::save_buffer(dest.join(format!("about-{}-{mode}.png",if dark{"dark"}else{"light"})),&rgba,690,560,image::ColorType::Rgba8).unwrap();
                 let has_wechat=child.shapes.iter().any(|shape|matches!(&shape.shape,egui::Shape::Text(text) if text.galley.text()=="微信支付"));
                 assert_eq!(has_wechat,open);
+                let sponsor=child.shapes.iter().any(|shape|matches!(&shape.shape,egui::Shape::Text(text) if text.galley.text()=="AI会员订阅自助充值小站"));
+                assert_eq!(sponsor,!open && !wall,"仅在关于页常态显示赞助入口");
                 if wall {
                     assert!(child.shapes.iter().any(|shape| matches!(&shape.shape,egui::Shape::Rect(image)
                         if image.brush.is_some() && image.rect.width()>350.0 && image.rect.height()>450.0)),
                         "感谢墙应撑满可用宽度，超出窗口的部分可滚动查看");
                 }
                 let labels: &[&str] = match mode {
-                    "closed" => &["请喝咖啡 · 支持作者", "完全自愿 · 感谢每一份支持 · 不影响功能使用", "最近支持", "查看感谢墙 →"],
+                    "closed" => &["请喝咖啡 · 支持作者", "完全自愿 · 感谢每一份支持 · 不影响功能使用", "最近支持", "查看感谢墙 →", "AI会员订阅自助充值小站", "低价代充，友情赞助", "进入店铺 ↗"],
                     "open" => &["返回", "完全自愿 · 感谢每一份支持 · 不影响功能使用"],
                     _ => &["感谢墙", "← 返回", "按累计支持排序"],
                 };
                 for &label in labels {
                     let shape=child.shapes.iter().find(|shape|matches!(&shape.shape,egui::Shape::Text(text) if text.galley.text()==label)).unwrap_or_else(||panic!("{mode} 状态的控件必须可见：{label}"));
                     assert!(shape.clip_rect.contains_rect(shape.shape.visual_bounding_rect()),"默认窗口中内容不能被裁切：{label}");
+                    if label=="进入店铺 ↗" {
+                        let pos=shape.shape.visual_bounding_rect().center();
+                        assert!(!child.platform_output.commands.iter().any(|c|matches!(c,egui::OutputCommand::OpenUrl(_))));
+                        for pressed in [true,false] {
+                            *events.lock().unwrap()=vec![egui::Event::PointerMoved(pos),egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,pressed,modifiers:Default::default()}];
+                            let _=h.ctx.run(Default::default(),|ctx|h.app.settings_ui(ctx,false));
+                            let result=output.lock().unwrap().take().unwrap();
+                            let url=result.platform_output.commands.iter().find_map(|c|match c{egui::OutputCommand::OpenUrl(u)=>Some(u.url.as_str()),_=>None});
+                            assert_eq!(url,(!pressed).then_some("https://www.16688.com.cn/shop/S431810"));
+                        }
+                    }
                 }
             }
             raster.free_textures(&root.textures_delta);raster.free_textures(&child.textures_delta);
