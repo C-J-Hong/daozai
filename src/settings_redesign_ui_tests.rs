@@ -1939,6 +1939,7 @@ fn settings_search_recalls_common_controls_in_both_languages() {
             (crate::tr!("避让应用", "auto avoid"), crate::tr!("自动避让", "Auto-avoid apps"), general, 0),
             (crate::tr!("展开速度", "Expansion speed"), crate::tr!("展开速度", "Expansion speed"), general, 0),
             (crate::tr!("显示器", "monitor"), crate::tr!("显示屏", "Display"), position, SETTINGS_TAB_POSITION),
+            (crate::tr!("跟随鼠标", "Follow mouse"), crate::tr!("显示屏", "Display"), position, SETTINGS_TAB_POSITION),
             (crate::tr!("水平位置", "Horizontal"), crate::tr!("水平位置", "Horizontal"), position, SETTINGS_TAB_POSITION),
             (crate::tr!("极简模式", "Minimal Mode"), crate::tr!("极简刘海", "Minimal Mode"), crate::tr!("外观", "Appearance"), SETTINGS_TAB_APPEARANCE),
             (crate::tr!("喝水间隔", "hydration interval"), crate::tr!("提醒间隔", "Interval"), focus, 2),
