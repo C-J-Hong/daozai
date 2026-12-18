@@ -113,6 +113,7 @@ from feedback_receivers import (
 )
 from mchose_a7 import PID as MC_PID, MchoseA7AlternateProvider, MchoseA7Provider, control_collections, product_name
 from mchose_feedback import MchoseG3V2Provider, MchoseV9Pro2Provider
+from mouse_receivers import BloodyR72Provider
 from mouse_receivers import AlienwareAw610mProvider, AtkNanoReceiverProvider, DareuEm905Provider, RapooMt760MiniProvider, RapooVt9AirProvider, VgnF1MobaProvider
 from regional_receivers import EweadnX87Provider, MchoseG3AProvider, Wave75Provider
 
@@ -298,6 +299,7 @@ PROVIDERS = (
     LogitechG325Provider,
     JblQuantum350Provider,
     AlienwareAw610mProvider,
+    BloodyR72Provider,
     DareuEm905Provider,
     RapooMt760MiniProvider,
     RapooVt9AirProvider,
