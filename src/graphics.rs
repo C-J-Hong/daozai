@@ -7,6 +7,12 @@
 /// 兼容图形后端（低功耗显卡优先）：指定 Direct3D 12 或 Vulkan。
 fn compatible(mut options:eframe::NativeOptions,backends:eframe::wgpu::Backends)->eframe::NativeOptions {
     options.renderer=eframe::Renderer::Wgpu;
+    let handle_error=options.wgpu_options.on_surface_error.clone();
+    options.wgpu_options.on_surface_error=std::sync::Arc::new(move |error| match error {
+        eframe::wgpu::SurfaceError::Lost | eframe::wgpu::SurfaceError::Outdated =>
+            eframe::egui_wgpu::SurfaceErrorAction::RecreateSurface,
+        other=>handle_error(other),
+    });
     #[cfg(all(windows, feature = "sdk-material"))]
     if backends!=eframe::wgpu::Backends::DX12 {options.wgpu_options.direct_composition=false;}
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup)=&mut options.wgpu_options.wgpu_setup {
@@ -241,6 +247,21 @@ mod tests {
             Ok(())
         });
         assert!(result.is_ok());assert_eq!(attempts,2);
+    }
+
+    #[test]
+    fn compatible_surface_recovers_only_when_the_display_changed(){
+        use eframe::{egui_wgpu::SurfaceErrorAction, wgpu::{Backends, SurfaceError}};
+        for backend in [Backends::DX12, Backends::VULKAN] {
+            let options=compatible(eframe::NativeOptions::default(),backend);
+            let handle=options.wgpu_options.on_surface_error;
+            for error in [SurfaceError::Lost,SurfaceError::Outdated] {
+                assert!(matches!(handle(error), SurfaceErrorAction::RecreateSurface));
+            }
+            for error in [SurfaceError::Timeout,SurfaceError::OutOfMemory,SurfaceError::Other] {
+                assert!(matches!(handle(error), SurfaceErrorAction::SkipFrame));
+            }
+        }
     }
 
     #[test]
