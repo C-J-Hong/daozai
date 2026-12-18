@@ -1195,6 +1195,7 @@ impl eframe::App for Shell {
             _frame.root_window_offset=native.paint_offset();
             native.set_page_scroll_area(out.page_scroll_area.filter(|_| interactive && out.expanded),ppp);
             if !self.hidden && self.app.settings.dock==daozai::model::Dock::Top {
+                if refresh || foreground_changed {native.yield_to_meeting_bar();}
                 let on_top=self.app.settings.avoid_top_bar && self.app.settings.top_bar_on_top;
                 if let Some(display)=daozai::display_layout::selected(&self.app.displays,&self.app.settings.display_id)
                     .filter(|_|on_top || out.top_bar_notice.is_some()) {

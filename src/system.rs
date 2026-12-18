@@ -579,6 +579,17 @@ pub fn browser_at_top(bounds:RECT,settings:&crate::model::Settings)->Option<bool
     }
 }
 
+pub(crate) fn is_meeting_window(hwnd:HWND)->bool {
+    unsafe {
+        let mut pid=0;
+        GetWindowThreadProcessId(hwnd,Some(&mut pid));
+        if pid==0 || pid==GetCurrentProcessId() {return false;}
+        let Some(path)=process_image_path(pid) else {return false;};
+        path.rsplit('\\').next().is_some_and(|name|name.eq_ignore_ascii_case("wemeetapp.exe"))
+            && visible_avoidance_rect(hwnd).is_some()
+    }
+}
+
 unsafe fn visible_avoidance_rect(hwnd:HWND)->Option<RECT> {
     if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool(){return None;}
     let mut cloaked=0u32;
