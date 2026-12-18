@@ -13982,3 +13982,95 @@ fn expand_speed_controls_hover_and_animation_in_both_visibility_modes() {
     settings.save();
     assert_eq!(crate::model::Settings::load().expand_speed, ExpandSpeed::Gentle);
 }
+
+fn light_vertices(h:&H)->usize{
+    h.shapes.iter().filter_map(|s|match &s.shape{egui::Shape::Mesh(m)=>Some(m),_=>None})
+        .filter(|m|m.vertices.iter().any(|v|v.color.a()>150 && v.color.g()>v.color.r().saturating_add(15)))
+        .map(|m|m.vertices.len()).sum()
+}
+fn light_test()->H{
+    let mut h=H::new();h.app.settings.pet=false;h.app.settings.skin=crate::model::Skin::Classic;
+    h.app.settings.island_shape=crate::model::IslandShape::Notch;h.app.settings.wechat_notifications=true;
+    for _ in 0..60{h.frame(vec![]);}
+    h
+}
+
+#[test]
+fn message_light_plays_once_then_returns_to_idle(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=light_test();
+    h.app.receive_wechat_reminder_from(10,20);
+    let mut lit=0;let mut covered=true;
+    for _ in 0..90{
+        h.frame(vec![]);
+        if light_vertices(&h)>0{
+            lit+=1;covered&=h.interactive_transition;
+            assert!(h.region.bottom()>=44.0+crate::message_light::REACH-1.0 || h.region.bottom()>=h.app.h.pos+crate::message_light::REACH,"窗口区域要容纳柔光：{:?}",h.region);
+        }
+    }
+    assert!(lit>30 && covered,"亮光帧数 {lit}");
+    for _ in 0..60{h.frame(vec![]);assert_eq!(light_vertices(&h),0);}
+    assert!(!h.app.message_light.active(h.t) && !h.interactive_transition,"亮光结束后恢复闲置");
+    // 横幅收起，未读留在岛上，也不再亮。
+    for _ in 0..360{h.frame(vec![]);assert!(!h.app.message_light.active(h.t));}
+    assert_eq!(h.app.pending_messengers.len(),1);
+}
+
+#[test]
+fn message_light_respects_switch_lock_fullscreen_and_non_messages(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=light_test();h.app.settings.message_light=false;h.app.receive_wechat_reminder_from(10,20);
+    for _ in 0..60{h.frame(vec![]);assert!(!h.app.message_light.active(h.t));}
+    let mut h=light_test();h.screen_locked=true;h.app.receive_wechat_reminder_from(10,20);
+    for _ in 0..30{h.frame(vec![]);}
+    h.screen_locked=false;
+    for _ in 0..60{h.frame(vec![]);assert!(!h.app.message_light.active(h.t),"解锁后不补播");}
+    let mut h=light_test();h.app.alert("大写锁定","已开启",5,false);
+    for _ in 0..60{h.frame(vec![]);assert!(!h.app.message_light.active(h.t));}
+    // 打不开窗口时重新弹出的说明不是新消息。
+    let mut h=light_test();h.app.settings.read_notifications=true;
+    let unread=crate::app::Unread{source:crate::app::Messenger::Qq,pid:0,window:0};
+    h.app.pending_messengers.push(unread);h.app.reveal_messenger_notice(unread);
+    for _ in 0..30{h.frame(vec![]);assert!(!h.app.message_light.active(h.t));}
+}
+
+#[test]
+fn message_light_setting_survives_a_reload(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
+    assert!(crate::model::Settings::load().message_light,"旧设置升级后默认开启");
+    h.app.settings.message_light=false;h.app.settings.save();
+    assert!(!crate::model::Settings::load().message_light);
+}
+
+#[test]
+#[ignore="按需输出消息亮光的实际画面"]
+fn message_light_preview(){
+    use crate::model::{Dock,IslandShape,Skin};
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let dest=std::path::PathBuf::from(std::env::var_os("DAOZAI_MESSAGE_LIGHT_PREVIEW").expect("需指定预览目录"));std::fs::create_dir_all(&dest).unwrap();
+    let (width,height)=(1920,804);
+    for (name,skin,shape,dock,office,bg) in [
+        ("黑色刘海",Skin::Classic,IslandShape::Notch,Dock::Top,false,[0.16,0.23,0.35]),
+        ("米白刘海",Skin::Cream,IslandShape::Notch,Dock::Top,false,[0.72,0.82,0.88]),
+        ("透镜胶囊",Skin::GlassLens,IslandShape::Pill,Dock::Top,true,[0.72,0.82,0.88]),
+        ("黑色胶囊",Skin::Classic,IslandShape::Pill,Dock::Top,true,[0.16,0.23,0.35]),
+        ("底部停靠",Skin::Classic,IslandShape::Notch,Dock::Bottom,false,[0.16,0.23,0.35]),
+        ("左侧停靠",Skin::Classic,IslandShape::Notch,Dock::Left,false,[0.16,0.23,0.35]),
+    ]{
+        let mut h=light_test();h.app.settings.skin=skin;h.app.settings.island_shape=shape;h.app.settings.dock=dock;h.app.settings.feishu_notifications=true;
+        let mut raster=crate::preview_raster::Raster::new(width,height);
+        for frame in 0..200{
+            let t=h.t+frame as f64/60.0;
+            if frame==60{h.app.receive_messenger_reminder(crate::app::Unread{source:if office{crate::app::Messenger::Feishu}else{crate::app::Messenger::Wechat},pid:10,window:20});}
+            let env=Env{t,clock:"09:41:00".into(),today:"2026-11-01".into(),date:"11月1日 周日".into(),..Default::default()};
+            let raw=egui::RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,Vec2::new(crate::app::CANVAS_W,WIN_H))),time:Some(t),viewports:std::iter::once((egui::ViewportId::ROOT,egui::ViewportInfo{native_pixels_per_point:Some(2.0),..Default::default()})).collect(),..Default::default()};
+            let output=h.ctx.run(raw,|ctx|{egui::CentralPanel::default().frame(egui::Frame::new()).show(ctx,|ui|{h.app.frame(ui,Rect::from_min_size(Pos2::ZERO,Vec2::new(WIN_W,WIN_H)),&env);});});
+            raster.update_textures(&output.textures_delta);
+            if let Some(at)=match frame{85=>Some("早"),100=>Some("中"),112=>Some("晚"),190=>Some("结束"),_=>None}{
+                raster.buf.fill([bg[0],bg[1],bg[2],1.0]);raster.draw(&h.ctx.tessellate(output.shapes,output.pixels_per_point),output.pixels_per_point);
+                let mut rgba=Vec::new();raster.to_rgba8(&mut rgba);
+                image::RgbaImage::from_raw(width as u32,height as u32,rgba).unwrap().save(dest.join(format!("{name}-{at}.png"))).unwrap();
+            }
+            raster.free_textures(&output.textures_delta);
+        }
+    }
+}

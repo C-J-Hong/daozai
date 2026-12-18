@@ -756,6 +756,8 @@ impl App {
         let body=if unread.pid==0{crate::tr!("消息账号暂无法确认", "Couldn't identify the account")}else{crate::tr!("暂时无法打开对应窗口", "Couldn't open the window")};
         let source=if unread.source.adapter().capture==crate::messenger::Capture::Taskbar{AlertSource::Messenger(unread.source)}else{AlertSource::External(unread.source.adapter().notification_id.into())};
         self.notice=Some(Alert{source,title:unread.source.name().into(),body:body.into(),page:usize::MAX,at:self.t,duration:4.5,bluetooth:None,meeting:None,unread:Some(unread)});
+        // 打不开窗口时的说明，不是新消息。
+        self.message_light.skip(self.t);
         self.notification_bell_at=self.t;self.notification_bell_until=self.t+4.5;
     }
     pub(crate) fn tick_alerts(&mut self) {
@@ -3388,6 +3390,8 @@ impl App {
                                 settings_hint(ui,[crate::tr!("只在岛上提醒，不发送 Windows 系统通知", "Show alerts on the island only"),crate::tr!("同时在 Windows 通知中心留下记录，不响铃", "Also send silent alerts to Windows Notification Center"),crate::tr!("同时发送 Windows 系统通知并播放提示音", "Also send Windows notifications and play a sound")][mode as usize]);
                                 self.settings.system_notify=mode>0;
                                 self.settings.sound=mode==2;
+                                ui.separator();
+                                setting_row(ui,crate::tr!("消息亮光", "Message Light"),crate::tr!("来消息时，一束光沿岛的轮廓滑过一次", "A light sweeps once around the island when a message arrives"),&mut self.settings.message_light);
                             });
                         });
                         settings_label(ui,crate::tr!("系统提示", "System Alerts"));
