@@ -1100,6 +1100,7 @@ pub struct App {
     pub listener_status: String,
     pub(crate) notification_bell_until: f64,
     pub(crate) notification_bell_at: f64,
+    pub(crate) message_light: crate::message_light::MessageLight,
     pub(crate) notice: Option<Alert>,
     pub(crate) hud_notice: Option<Alert>,
     hud_alpha: f32,
@@ -1357,7 +1358,7 @@ impl App {
             island_hotkey_error: false,
             forced_open_until:0.0, settings_open:false, settings_window:std::sync::Arc::new(std::sync::Mutex::new(crate::settings_window::State::load())), displays:Vec::new(), browser_at_top:false, browser_minimal_active:false, glass_tint:0.0, fluid:Default::default(), fluid_origin:Pos2::ZERO, fluid_art:None, fluid_title:String::new(), screen:None, horizontal_width:WIN_W, settings_focus_requested:false, settings_tab:0, settings_category:0, messenger_statuses:Default::default(), notification_apps:model::NotificationApps::load(), subpage:None, task_dialog:None,
             listener_status: crate::tr!("尚未连接", "Not connected").into(),
-            notification_bell_until: 0.0, notification_bell_at: -10.0, notice: None, hud_notice: None, hud_alpha: 0.0, notice_width:Spring::new(0.0,CLOSE.0,CLOSE.1), notice_details:false, pending_messengers:Vec::new(), messenger_scroll:0.0, alerts: Default::default(), history: Default::default(), pending: vec![],
+            notification_bell_until: 0.0, notification_bell_at: -10.0, message_light: Default::default(), notice: None, hud_notice: None, hud_alpha: 0.0, notice_width:Spring::new(0.0,CLOSE.0,CLOSE.1), notice_details:false, pending_messengers:Vec::new(), messenger_scroll:0.0, alerts: Default::default(), history: Default::default(), pending: vec![],
             #[cfg(windows)]
             plugin_notice_ui: Default::default(),
             #[cfg(windows)]
@@ -2840,6 +2841,14 @@ impl App {
         self.sync_device(env);
         self.update_mail_code_alerts(env);
         self.tick_alerts();
+        let light_allowed=self.settings.message_light && !self.open && !env.fullscreen_hidden && !env.screen_locked;
+        let arrival=self.message_light.observe(self.notice.as_ref(),self.t,light_allowed);
+        if !self.settings.message_light || env.fullscreen_hidden || env.screen_locked {self.message_light.stop();}
+        if arrival==Some(crate::message_light::Arrival::FollowUp) && !self.compact_notices() && bar::animations_enabled() {
+            // 横幅已经展开，轻轻一顿提示又来了一条。
+            self.w.vel+=110.0;
+            self.h.vel+=46.0;
+        }
         #[cfg(windows)]
         self.tick_plugin_notices(&ctx, env);
         #[cfg(windows)]
@@ -3347,6 +3356,14 @@ impl App {
             let length=lerp(6.0,20.0,strength)*(1.0-0.45*arrival);
             painter.line_segment([center-along*length,center+along*length],egui::Stroke::new(2.5,Color32::from_white_alpha((210.0*strength) as u8)));
         }
+        let message_light=self.message_light.active(self.t);
+        if message_light {
+            let form=crate::message_light::Form{rect:body,dock,radius,shoulder:(!pill).then_some((flare,flare_h))};
+            let light_skin=self.island_palette().is_some_and(|palette|palette.paper.iter().all(|&c|c>200));
+            if let Some(mesh)=self.message_light.mesh(self.t,form,light_skin,1.0-smoothstep(0.0,0.4,pc),bar::animations_enabled(),feather) {
+                crate::message_light::paint(&painter,mesh);
+            }
+        }
         let center_guide=self.paint_center_rim(&painter, body, panel, flare, flare_h, radius, env.screen);
         #[cfg(all(windows, feature = "sdk-js"))]
         if !env.fullscreen_hidden && !env.screen_locked && self.plugins.christmas_effects().1 {
@@ -3514,6 +3531,7 @@ impl App {
         // 拿起放大、甩动拉伸以及加深的投影都要留在窗口区域内，否则两端会被系统裁掉。
         if self.drag_lift.pos.abs()>0.005 || self.drag_stretch.pos.abs()>0.001 {region=region.union(panel.expand2(Vec2::new(18.0,22.0)));}
         if let Some(r)=center_guide {region=region.union(r);}
+        if message_light {region=region.union(crate::message_light::bounds(body));}
         if let Some(r)=messenger_rect{region=region.union(r.expand(5.0));}
         if let Some(rect)=notice_shape {region=region.union(rect.expand2(Vec2::new(12.0,8.0)));}
         if let Some(rect)=notice_details {region=region.union(rect.expand(12.0));}
@@ -3553,7 +3571,7 @@ impl App {
         };
         // 常驻条两端的动画留白不能盖住相邻窗口按钮。
         let resident_clip=(!side && !self.open && !minimal_strip && pc<=0.1 && lifted<0.001 && self.drag_stretch.pos.abs()<=0.001 && !self.drag_hot
-            && self.w.settled(PW) && self.h.settled(self.expanded_height()) && center_guide.is_none() && self.shelf_menu_rect.is_none()).then(&outlines);
+            && self.w.settled(PW) && self.h.settled(self.expanded_height()) && center_guide.is_none() && !message_light && self.shelf_menu_rect.is_none()).then(&outlines);
         let glass_region=(glass_skin && self.settings.glass_blur || env.opaque_surface)
             .then(||resident_clip.clone().unwrap_or_else(outlines));
         self.update_position_drag(&ctx,env,dt);
@@ -3579,7 +3597,7 @@ impl App {
             TODO_PAGE => !self.todo_pop.settled(1.0),
             _ => false,
         };
-        let interactive_transition=closing_tail || (self.hold_slot>0.0 && self.hold_slot<1.0) || resizing || page_transition || scrolling || shelf_scrolling || water_view_transition
+        let interactive_transition=closing_tail || message_light || (self.hold_slot>0.0 && self.hold_slot<1.0) || resizing || page_transition || scrolling || shelf_scrolling || water_view_transition
             || self.position_drag.is_some() || self.drag_glide.is_some() || !self.drag_lift.settled(1.0) || !self.drag_stretch.settled(1.0)
             || self.center_guide>0.002 || self.center_lock_a>0.002 || self.t-self.center_lock_at<CENTER_SWEEP
             || (self.drag_a > 0.001 && self.drag_a < 0.999) || control_transition;
@@ -3661,7 +3679,7 @@ impl App {
             });
         }
         // 滚动和翻页期间推迟收紧；常驻插件在固定范围内播放时仍可使用紧凑外框。
-        let geometry_transitioning = resizing || scrolling || shelf_scrolling
+        let geometry_transitioning = resizing || message_light || scrolling || shelf_scrolling
             || !self.notice_width.settled(1.0) || !self.resident.settled()
             || !self.drag_lift.settled(1.0) || !self.drag_stretch.settled(1.0)
             || self.position_drag.is_some() || self.drag_glide.is_some() || self.drag_hot

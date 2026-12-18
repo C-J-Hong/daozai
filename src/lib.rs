@@ -28,6 +28,7 @@ pub mod app;
 #[cfg(windows)]
 pub mod mcp;
 pub mod messenger;
+mod message_light;
 pub mod child_process;
 #[cfg(all(windows, feature = "sdk-js"))]
 pub mod christmas_desktop;
