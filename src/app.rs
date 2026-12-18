@@ -3671,7 +3671,9 @@ impl App {
         let editing = editing || self.plugin_keyboard.is_some() && self.open;
         let drop_approach = || if side {self.island_rect(win,PW,self.expanded_height()).translate(offset)}
             else {orient(Rect::from_min_size(Pos2::new(cx-PW/2.0,top),Vec2::new(PW,96.0)))};
-        let shelf_drop_zone = || self.settings.visible_pages[3].then(|| rel(drop_approach()));
+        let shelf_drop_zone = || self.settings.visible_pages[3].then(|| rel(
+            if side {self.side_hit_rect(win,self.progress(),self.page_height.pos).translate(offset)} else {drop_approach()}
+        ));
         #[cfg(all(windows, feature="sdk-js"))]
         let file_drop_zone = if self.launcher_drop_page(env).is_some() {
             Some(rel(panel.union(drop_approach()).intersect(win)))
