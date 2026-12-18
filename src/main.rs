@@ -256,6 +256,9 @@ impl Shell {
             Ok(runtime) => {
                 self.material_source = Some(spec.source.to_owned());
                 self.app.material_active_id = Some(spec.id.to_owned());
+                if !runtime.needs_backdrop() && self.app.material_capture_forced {
+                    Self::restore_capture_preference(&mut self.app, self.native.as_mut());
+                }
                 self.material = Some(runtime);
             }
             Err(error) => {

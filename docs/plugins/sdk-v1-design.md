@@ -32,6 +32,7 @@ function refresh({ settings, today }) {
 | 岛上常驻位 · 实验 | 声明 `island.pinned`，通过 `refresh` 返回 `pinned:{text:"今日金价",value:"850 元/克",icon:"coin"}` | 收起的岛，由用户选择并排序 |
 | 结构化状态卡和独立详情页 · 测试版 | 清单使用 `"owner":"status"` 和 `"capabilities":["status.page","timer"]`，`refresh` 返回 `status`。可用 `statusLayout` 选择组件、排序和样式。 | 在岛上翻页查看，在「设置 → 页面管理 → 状态详情」单独启停 |
 | [邮箱视图扩展](mail-view.md) · 测试版 | 声明无脚本、无权限的 mail.view 资源包，扩展原生邮箱的多账号视图。 | 启用后在原生邮箱页使用，不注册独立状态页 |
+| [原生无线设备来源](wireless-source.md) · 宿主扩展待上游合入 | 声明 `owner:"wireless"`、`wireless.devices` 及用户授权的单一 file / loopback 来源，返回有界 `wireless` 数组 | 原生无线设备列表、详情、提醒及常驻选择。官方 v0.6.71 尚不支持此能力，需匹配的扩展宿主 |
 | 状态页组件与主题令牌 · 实验 | 在状态页布局中添加列表、迷你折线、多行说明和标签，可设强调色、强调程度及岛仔内置图标 | 在状态详情页查看 |
 | 自绘画布 · 实验 | 同时声明 `status.page` 和 `status.canvas`，脚本返回画布的图元与样式 | 可填满状态详情页或与标准组件混排 |
 | 实时状态组件与敏感值 · 实验 | 布局选择 `counter`、`clock`、`countdown`，由岛仔计算实时读数。金额等数据须标记 `sensitive:true`。 | 在状态详情页查看，点击暂时显示敏感值 |
@@ -635,7 +636,9 @@ Windows 独立状态页声明 `action`、`"permissions":{"source.write":"https"}
 
 #### 本机应用
 
-Windows 独立状态页同时声明 `action` 和 `apps.launch`。用户在插件所属设置页添加本机 EXE，或指向本机 EXE 且没有启动参数的快捷方式。每个插件最多授权 8 个应用。脚本从 `input.localApps` 得到 `[{id,name,image}]`，其中 `image` 可直接作为状态页画布的图标引用。点击动作可返回 `{launchApp:id}`。路径、命令行和选择器由宿主管理，撤销授权或更新插件后需重新选择。用户填写的 HTTPS 链接可使用 `browser.open`，由岛仔确认目标后交给默认浏览器。
+当 `supportsCanvasReorder` 为真，独立状态画布可在带稳定 ID 和 `clip` 的顶层分组声明 `hit: {reorder: {click: "open-item"}}`。`click` 是可选的点按动作。长按拖动时由宿主绘制抓起和让位，松手后脚本收到 `input.action.id === "reorder"` 和 `input.action.interaction` 中的 `outcome: "reorder"`、`from`、`to`。两者是移出分组和放置槽位的 ID。脚本可以返回重新排序的画布和存储。
+
+Windows 独立状态页同时声明 `action` 和 `apps.launch`。用户可将本机 EXE 或指向本机 EXE 且没有启动参数的快捷方式拖入当前选中的插件页（收起时拖入也会展开），也可在插件所属设置页添加。需要先到桌面拿快捷方式时，可以点击岛上的图钉保持展开。拖入时由宿主登记，用户点击图标后才启动。每个插件最多授权 24 个应用。脚本可用 `supportsAppDrop` 判断宿主是否支持直接拖入，用 `localAppsLimit` 获取上限，并从 `input.localApps` 得到 `[{id,name,image}]`，其中 `image` 可直接作为状态页画布的图标引用。点击动作可返回 `{launchApp:id}`。若 `supportsAppRemoval` 为真，点击动作或刷新可返回 `{removeLocalApps:[id]}` 撤销本插件的授权并释放名额。撤销与本次脚本存储一并保存，不影响磁盘上的应用或快捷方式。路径、命令行和选择器由宿主管理，撤销授权或更新插件后需重新选择。用户填写的 HTTPS 链接可使用 `browser.open`，由岛仔确认目标后交给默认浏览器。
 
 `appearance.christmas` 仅供内置的圣诞桌面插件声明。脚本使用状态页和设置，桌面渲染器由岛仔随插件启停，岛体积雪由岛仔绘制。
 

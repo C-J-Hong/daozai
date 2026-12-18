@@ -916,6 +916,8 @@ pub struct App {
     #[cfg(feature="sdk-js")]
     pub(crate) pinned_entry_rects: Vec<(model::Dock, Rect)>,
     #[cfg(feature="sdk-js")]
+    pub(crate) lyric_control_rects: Vec<(model::Dock, Rect)>,
+    #[cfg(feature="sdk-js")]
     pinned_return_page: Option<usize>,
     #[cfg(feature="sdk-js")]
     pub(crate) pinned_frame: PinnedFrame,
@@ -1222,6 +1224,8 @@ impl App {
             visible_plugin_pins: Vec::new(),
             #[cfg(feature="sdk-js")]
             pinned_entry_rects: Vec::new(),
+            #[cfg(feature="sdk-js")]
+            lyric_control_rects: Vec::new(),
             #[cfg(feature="sdk-js")]
             pinned_return_page: None,
             #[cfg(feature="sdk-js")]
@@ -2028,11 +2032,18 @@ impl App {
     /// v0.5.4：把系统音量与蓝牙设备状态同步进界面；只在连接/断开时提示一次。
     fn sync_device(&mut self, env: &Env) {
         if !(self.open&&self.page==BLUETOOTH_PAGE) {self.wireless_enter_at=None;}
-        self.track_wireless_changes(&env.bt);
-        self.wireless_devices=env.bt.clone();
+        let mut devices=env.bt.clone();
         if self.module_on(BLUETOOTH_PAGE) {
-            self.wireless_devices.extend(env.receivers.iter().cloned());
+            devices.extend(env.receivers.iter().cloned());
+            #[cfg(all(windows,feature="sdk-js"))]
+            if self.plugins.wireless_sources().next().is_some() {
+                let now=std::time::Instant::now();
+                let instances=self.plugins.wireless_store().usb_instances_at(now);
+                crate::bt::plugin::merge(&mut devices,self.plugins.wireless_sources(),&instances,chrono::Utc::now(),now);
+            }
         }
+        self.track_wireless_changes(&devices);
+        self.wireless_devices=devices;
         if self.wireless_focus.as_ref().is_some_and(|id|!self.wireless_devices.iter().any(|d|&d.id==id)) {
             self.wireless_focus=None;
         }
@@ -2610,7 +2621,14 @@ impl App {
     pub(crate) fn pet_enabled(&self)->bool {self.settings.pet && !self.effective_minimal() && !self.side()}
     pub(crate) fn pet_space(&self)->f32 {if self.pet_enabled(){44.0}else{0.0}}
     fn lyric_focus_space(&self)->f32 {if self.pomo.running{crate::focus_bar::LYRIC_WIDTH+10.0}else{0.0}}
-    fn lyric_bar_width(&self)->f32 {LYRIC_BAR_W+if self.pet_enabled(){48.0}else{0.0}+self.lyric_focus_space()}
+    fn music_bar_extra_width(&self)->f32 {
+        #[cfg(feature="sdk-js")]
+        if let Some((_, cfg)) = self.plugins.active_music_bar() {
+            return cfg.extra_bar_width();
+        }
+        0.0
+    }
+    fn lyric_bar_width(&self)->f32 {LYRIC_BAR_W+if self.pet_enabled(){48.0}else{0.0}+self.music_bar_extra_width()+self.lyric_focus_space()}
     fn notice_size(&self,a:&Alert)->(f32,f32) {
         if matches!(a.source, crate::extras::AlertSource::MailCode(..)) { return (270.0,60.0); }
         let (width,height)=if a.meeting.is_some(){(360.0,136.0)}else if a.source==crate::extras::AlertSource::Internal && a.title=="蓝牙设备"{(HUD_W,48.0)}else if a.is_hud(){(HUD_W,38.0)}else{(334.0,44.0)};
@@ -2655,16 +2673,20 @@ impl App {
 
     fn resident_fit(&self) -> f32 {
         #[cfg(feature = "sdk-js")]
-        if !self.pinned_displays.is_empty() { return 1.0; }
+        if !self.pinned_displays.is_empty() && self.resident.target.width<=self.resident_limit() { return 1.0; }
         if self.island_lyrics_active() { return 1.0; }
         (self.resident_limit() / self.resident.target.width).min(1.0) * self.resident_squeeze()
     }
 
     pub fn requested_horizontal_width(&self) -> f32 {
+        let native=if !self.side()&&!self.wireless_resident().is_empty() {
+            (self.resident.target.width+32.0+self.unread_stack_len(true)).max(WIN_W)
+        } else {WIN_W};
         #[cfg(feature = "sdk-js")]
-        return self.pinned_horizontal_width;
+        let wanted=self.pinned_horizontal_width.max(native);
         #[cfg(not(feature = "sdk-js"))]
-        WIN_W
+        let wanted=native;
+        self.screen.map_or(wanted,|screen|wanted.min(screen.width().max(1.0)))
     }
 
     /// 0 = 药丸，1 = 完整面板（展开时可略超过 1）。
@@ -2857,9 +2879,14 @@ impl App {
         if let Some(extra)=self.weather_pill_extra(&ctx){ layout.widen(bar::WEATHER,extra); }
         if resident_day.is_none() && !self.settings.show_clock {layout.hide_clock();}
         let wireless=self.wireless_resident();
-        // 放不下整组时不挤压其他常驻项，整组隐藏。
+        // 选中的无线设备参与透明窗口宽度计算。
         let wireless_w=self.wireless_bar_width();
-        if !wireless.is_empty()&&wireless_w<=self.resident_limit()-layout.width-12.0 {layout.append_bluetooth(wireless_w);}
+        if !wireless.is_empty(){
+            layout.append_bluetooth(wireless_w);
+            let needed=(layout.width+32.0+self.unread_stack_len(true))
+                .min(self.screen.map_or(f32::INFINITY,|screen|screen.width().max(1.0)));
+            if !self.side()&&needed>self.horizontal_width {ctx.request_repaint();}
+        }
         #[cfg(feature="sdk-js")]
         {
             let suppress = self.plugin_pins_suppressed(env);
@@ -2934,14 +2961,28 @@ impl App {
         #[cfg(all(windows, feature="sdk-js"))]
         let (plugin_drop_hovered, dropped) = {
             self.plugin_file_drop.poll(&self.plugins);
-            let target = self.active_file_drop(env).filter(|_| {
+            // OLE 事件已命中岛体，按帧读取的光标位置可能已经变化，
+            // 此时启动器也可能仍在展开。
+            let launcher = self.launcher_drop_page(env).filter(|_| hovering_files || !dropped.is_empty()).map(str::to_owned);
+            if launcher.is_some() {
+                self.drag_hot = false;
+                self.drag_departing = false;
+                self.drag_saved = None;
+                if !self.open { self.show_page(self.page); }
+            }
+            let target = launcher.as_deref().or_else(|| self.active_file_drop(env).filter(|_| {
                 env.cursor.is_some_and(|cursor| self.file_drop_panel(win).contains(cursor))
-            });
+            }));
             if let Some(id) = target.filter(|_| !dropped.is_empty()).map(str::to_owned) {
                 ctx.input_mut(|input| input.raw.dropped_files.clear());
-                if let Err(error) = self.plugin_file_drop.start(&self.plugins, &id, dropped, &ctx) {
+                let result = match self.plugins.try_drop_launch_apps(&id, &dropped) {
+                    Some(result) => result.map_err(|error| error.to_string()),
+                    None => self.plugin_file_drop.start(&self.plugins, &id, dropped, &ctx),
+                };
+                if let Err(error) = result {
                     self.messenger_unavailable(error);
                 }
+                ctx.request_repaint();
                 (hovering_files, Vec::new())
             } else { (hovering_files && target.is_some(), dropped) }
         };
@@ -3108,10 +3149,15 @@ impl App {
             self.hover_lock = true;
         }
         #[cfg(feature="sdk-js")]
-        let page_hover = page_hover && (self.open || self.pinned_displays.is_empty()
-            || !env.cursor.is_some_and(|point|self.pinned_entry_rects.iter().any(|(edge,rect)|*edge==dock && rect.contains(point))));
+        let page_hover = page_hover && (self.open
+            || (!env.cursor.is_some_and(|point| self.lyric_control_rects.iter().any(|(edge, rect)| *edge == dock && rect.contains(point)))
+                && (self.pinned_displays.is_empty()
+                    || !env.cursor.is_some_and(|point|self.pinned_entry_rects.iter().any(|(edge,rect)|*edge==dock && rect.contains(point))))));
         #[cfg(feature="sdk-js")]
-        self.pinned_entry_rects.clear();
+        {
+            self.pinned_entry_rects.clear();
+            self.lyric_control_rects.clear();
+        }
         let was_open = self.open;
         let mut hotkey_closed = false;
         if env.island_hotkey_pressed && can_keep_hover && !self.is_editing() && !island_prompt_pending {
@@ -3142,7 +3188,10 @@ impl App {
             } else {
                 self.plugins.expire_island_prompts();
             }
-            want || self.open && (self.plugin_keyboard.is_some() || self.plugins.island_prompt_pending())
+            let canvas_dragging = self.plugin_canvas_frame.as_ref()
+                .is_some_and(|(page, frame)| *page == self.page && frame.canvas_dragging);
+            want || self.open && (self.plugin_keyboard.is_some() || self.plugins.island_prompt_pending()
+                || canvas_dragging && ctx.input(|input| input.pointer.primary_down()))
         };
         let want = want && !hotkey_closed;
         self.morph(want, hotkey_closed, env.t, dt);
@@ -3320,7 +3369,7 @@ impl App {
             let width_progress=if (to-from).abs()<1.0 {if banner{1.0}else{0.0}}else{((self.w.pos-from)/(to-from)).clamp(0.0,1.0)};
             let (opacity,header_opacity)=if banner {(self.hud_alpha*smoothstep(0.45,0.85,width_progress),1.0-smoothstep(0.05,0.40,width_progress))}
                 else {(self.hud_alpha*smoothstep(0.20,0.60,width_progress),1.0-smoothstep(0.05,0.25,width_progress))};
-            if !minimal_pill||pc>0.0 {self.resident_header(&base.faded(header_opacity),panel,cx,pc,reveal,env,resident_day.as_ref());}
+            if !minimal_pill||pc>0.0 {self.resident_header(&base.faded(header_opacity),panel,cx,pc,reveal,env,resident_day.as_ref(),&mut cmds);}
             if let Some(a)=self.hud_notice.clone(){
                 let clip=panel.intersect(ui.max_rect());
                 let interactive=opacity>=0.85 && banner;
@@ -3336,7 +3385,7 @@ impl App {
                 self.draw_notice(&Card::new(ui,panel.min+Vec2::new(self.pet_space(),0.0),clip),panel,&a,&mut cmds);
             }
         }else if !plugin_notice_detail && (!minimal_pill || pc > 0.0) {
-            self.resident_header(&base, panel, cx, if restoring_lyrics{0.0}else{pc}, reveal, env, resident_day.as_ref());
+            self.resident_header(&base, panel, cx, if restoring_lyrics{0.0}else{pc}, reveal, env, resident_day.as_ref(), &mut cmds);
         }
         if let Some(rect)=notice_rect {
             let c=Card::new(ui,rect.min,rect.intersect(ui.max_rect()));
@@ -3616,9 +3665,15 @@ impl App {
         let editing = self.is_editing();
         #[cfg(feature="sdk-js")]
         let editing = editing || self.plugin_keyboard.is_some() && self.open;
-        let shelf_drop_zone = || self.settings.visible_pages[3].then(||rel(if side {self.island_rect(win,PW,self.expanded_height()).translate(offset)} else {orient(Rect::from_min_size(Pos2::new(cx-PW/2.0,top),Vec2::new(PW,96.0)))}));
+        let drop_approach = || if side {self.island_rect(win,PW,self.expanded_height()).translate(offset)}
+            else {orient(Rect::from_min_size(Pos2::new(cx-PW/2.0,top),Vec2::new(PW,96.0)))};
+        let shelf_drop_zone = || self.settings.visible_pages[3].then(|| rel(drop_approach()));
         #[cfg(all(windows, feature="sdk-js"))]
-        let file_drop_zone = self.active_file_drop(env).map(|_| rel(panel.intersect(win))).or_else(shelf_drop_zone);
+        let file_drop_zone = if self.launcher_drop_page(env).is_some() {
+            Some(rel(panel.union(drop_approach()).intersect(win)))
+        } else {
+            self.active_file_drop(env).map(|_| rel(panel.intersect(win))).or_else(shelf_drop_zone)
+        };
         #[cfg(not(all(windows, feature="sdk-js")))]
         let file_drop_zone = shelf_drop_zone();
         FrameOut {
@@ -3653,16 +3708,35 @@ impl App {
     }
 
     #[cfg(all(windows, feature="sdk-js"))]
+    fn current_status_page_id(&self) -> Option<&str> {
+        self.status_pages.get(self.page.checked_sub(PAGE_NAMES.len())?).map(|(id, _)| id.as_str())
+    }
+
+    #[cfg(all(windows, feature="sdk-js"))]
+    fn launcher_page(&self) -> Option<&str> {
+        self.current_status_page_id().filter(|id| self.plugins.accepts_launch_app_drop(id))
+    }
+
+    #[cfg(all(windows, feature="sdk-js"))]
+    fn plugin_drop_available(&self, env: &Env) -> bool {
+        !self.is_editing() && self.position_drag.is_none() && self.drag_glide.is_none()
+            && !self.plugin_notice_detail_open() && !env.screen_locked && !env.fullscreen_hidden
+    }
+
+    #[cfg(all(windows, feature="sdk-js"))]
+    fn launcher_drop_page(&self, env: &Env) -> Option<&str> {
+        self.launcher_page().filter(|_| self.plugin_drop_available(env))
+    }
+
+    #[cfg(all(windows, feature="sdk-js"))]
     fn active_file_drop(&self, env: &Env) -> Option<&str> {
-        if !self.open || self.reveal <= 0.95 || self.drag_hot || self.drag_departing || self.is_editing()
-            || self.position_drag.is_some() || self.drag_glide.is_some()
-            || self.plugin_notice_detail_open() || env.screen_locked || env.fullscreen_hidden
+        if !self.open || self.reveal <= 0.95 || self.drag_hot || self.drag_departing
+            || !self.plugin_drop_available(env)
             || self.page_from != self.page && self.page_e() < PAGE_TURN_DURATION
         {
             return None;
         }
-        let (id, _) = self.status_pages.get(self.page.checked_sub(PAGE_NAMES.len())?)?;
-        self.plugins.file_drop_spec(id).map(|_| id.as_str())
+        self.current_status_page_id().filter(|id| self.plugins.file_drop_spec(id).is_some())
     }
 
     #[cfg(all(windows, feature="sdk-js"))]
@@ -4459,7 +4533,7 @@ impl App {
     // ---------------------------------------------------------------
     // 顶栏：电池 + 日期 + 时钟。药丸里的电池与时钟会「飞」到顶栏位置（共享元素过渡）。
     // ---------------------------------------------------------------
-    fn shared_header(&mut self, base: &Card, cx: f32, p: f32, reveal: f32, env: &Env, resident_day: Option<&ResidentDay>) {
+    fn shared_header(&mut self, base: &Card, cx: f32, p: f32, reveal: f32, env: &Env, resident_day: Option<&ResidentDay>, cmds: &mut Vec<Cmd>) {
         let local_cx = cx - base.origin.x;
         let fit = self.resident_fit();
         let fitted=base.scaled(local_cx,15.0,lerp(fit,1.0,p));
@@ -4489,7 +4563,8 @@ impl App {
             }
             let shown=c.ui.ctx().animate_value_with_time(id,index as f32,0.18);
             let fade=1.0-(index as f32-shown).abs().min(1.0);
-            let position=c.pos(left+content_width-LYRIC_BAR_W/2.0,center_y-galley.size().y/2.0+(1.0-fade)*3.0);
+            let music_bar_extra = self.music_bar_extra_width();
+            let position=c.pos(left+content_width-music_bar_extra-LYRIC_BAR_W/2.0,center_y-galley.size().y/2.0+(1.0-fade)*3.0);
             let ink=if lyric.is_some(){theme::WHITE}else{theme::GRAY};
             #[cfg(feature="sdk-js")]
             let styled=if let Some((i,lyrics,surface))=lyric.zip(self.ly.lyrics.as_ref()).zip(self.plugins.lyrics_surface(true))
@@ -4502,7 +4577,118 @@ impl App {
             #[cfg(not(feature="sdk-js"))]
             let styled=false;
             if !styled {c.painter.galley(position,galley,ink);}
-            paint::playback_bars(&c,left+content_width-21.0,center_y,self.t,self.media.playing,theme::WHITE);
+            #[cfg(feature="sdk-js")]
+            let music_bar = self.plugins.active_music_bar().map(|(_, cfg)| cfg);
+            #[cfg(not(feature="sdk-js"))]
+            let music_bar: Option<()> = None;
+            #[cfg(feature="sdk-js")]
+            if let Some(cfg) = music_bar {
+                use crate::music_bar::{ControlsVisibility, MusicBarAction, QuickControls};
+                let ctx = c.ui.ctx();
+                let playing_t = ctx.animate_bool_with_time(egui::Id::new("lyric-bar-playing"), self.media.playing, 0.16);
+                let glassy = self.glassy();
+                let glass_gpu = c.live && self.glass_controls_ready();
+                let artwork_tint = self.music_artwork.as_ref().map(|_| self.fluid.tint_color(0.95));
+                let spec_w = cfg.spectrum_width();
+                let right_edge = left + content_width - 10.0;
+                let spec_cx = right_edge - spec_w / 2.0;
+                let mut action: Option<MusicBarAction> = None;
+                let dock = self.dock();
+
+                match (cfg.controls, cfg.visibility) {
+                    (QuickControls::Off, _) => {
+                        crate::music_bar::draw_spectrum(&c, spec_cx, center_y, self.t, self.media.playing, cfg, artwork_tint);
+                    }
+                    (mode, ControlsVisibility::Always) => {
+                        let ctrl_w = cfg.controls_width();
+                        let ctrl_left = spec_cx - spec_w / 2.0 - 6.0 - ctrl_w;
+                        let (act, zone) = crate::music_bar::draw_quick_controls(
+                            &c,
+                            ctrl_left,
+                            center_y,
+                            mode,
+                            self.media.playing,
+                            playing_t,
+                            glassy,
+                            glass_gpu,
+                            |resp, pressed| self.glass_control_scale(resp, pressed),
+                        );
+                        action = act;
+                        if c.live {
+                            self.lyric_control_rects.push((dock, zone));
+                        }
+                        crate::music_bar::draw_spectrum(&c, spec_cx, center_y, self.t, self.media.playing, cfg, artwork_tint);
+                        if mode == QuickControls::PrevNext {
+                            let spec_hit = c
+                                .hit(spec_cx - spec_w / 2.0 - 2.0, center_y - 11.0, spec_w + 4.0, 22.0, "lyric-bar-spec-toggle")
+                                .on_hover_text(if self.media.playing { crate::tr!("暂停", "Pause") } else { crate::tr!("播放", "Play") })
+                                .on_hover_cursor(egui::CursorIcon::PointingHand);
+                            if c.live {
+                                self.lyric_control_rects.push((dock, spec_hit.rect));
+                            }
+                            if spec_hit.clicked() {
+                                action = Some(MusicBarAction::Toggle);
+                            }
+                        }
+                    }
+                    (mode, ControlsVisibility::Hover) => {
+                        let ctrl_w = cfg.controls_width();
+                        let ctrl_left = right_edge - ctrl_w;
+                        let trigger_rect = c.rect((ctrl_left - 4.0).min(spec_cx - spec_w / 2.0 - 4.0), center_y - 13.0, (right_edge - (ctrl_left - 4.0).min(spec_cx - spec_w / 2.0 - 4.0)) + 4.0, 26.0);
+                        let hovered = env.cursor.is_some_and(|pt| trigger_rect.contains(pt));
+                        if c.live {
+                            self.lyric_control_rects.push((dock, trigger_rect));
+                        }
+                        let show_t = ctx.animate_bool_with_time(egui::Id::new("lyric-bar-hover-ctrls"), hovered, 0.14);
+                        if show_t < 0.99 {
+                            crate::music_bar::draw_spectrum(&c.faded(1.0 - show_t), spec_cx, center_y, self.t, self.media.playing, cfg, artwork_tint);
+                        }
+                        if show_t > 0.01 {
+                            let overlay = c.faded(show_t);
+                            let overlay = if show_t < 0.5 { overlay.ghost() } else { overlay };
+                            if !glassy {
+                                overlay.fill(ctrl_left - 4.0, center_y - 11.0, ctrl_w + 8.0, 22.0, 11.0, Color32::from_rgba_unmultiplied(20, 20, 22, 232));
+                            }
+                            let (act, _zone) = crate::music_bar::draw_quick_controls(
+                                &overlay,
+                                ctrl_left,
+                                center_y,
+                                mode,
+                                self.media.playing,
+                                playing_t,
+                                glassy,
+                                glass_gpu,
+                                |resp, pressed| self.glass_control_scale(resp, pressed),
+                            );
+                            action = act;
+                        }
+                    }
+                }
+                if let Some(act) = action {
+                    match act {
+                        MusicBarAction::Prev => {
+                            self.music_restart_at = Some(self.t);
+                            self.music_seek_ui = None;
+                            cmds.push(Cmd::Media(Transport::Prev));
+                        }
+                        MusicBarAction::Toggle => {
+                            cmds.push(Cmd::Media(Transport::Toggle));
+                        }
+                        MusicBarAction::Next => {
+                            self.music_restart_at = Some(self.t);
+                            self.music_seek_ui = None;
+                            cmds.push(Cmd::Media(Transport::Next));
+                        }
+                    }
+                }
+            } else {
+                paint::playback_bars(&c,left+content_width-21.0,center_y,self.t,self.media.playing,theme::WHITE);
+            }
+            #[cfg(not(feature="sdk-js"))]
+            {
+                let _ = music_bar;
+                paint::playback_bars(&c,left+content_width-21.0,center_y,self.t,self.media.playing,theme::WHITE);
+            }
             if self.pomo.running {
                 let alpha=smoothstep(0.88,1.0,(width-content_width)/self.lyric_focus_space());
                 crate::focus_bar::draw(&c.faded(alpha),left+width-14.0-crate::focus_bar::LYRIC_WIDTH/2.0,center_y,self.t,&self.pomo,self.phase_secs(self.pomo.phase),true);
@@ -4685,8 +4871,8 @@ impl App {
 
     /// 常驻内容：顶部停靠走共享元素过渡（药丸里的电池、时钟飞到顶栏）；
     /// 左右停靠时竖排内容随展开淡出，顶栏随面板内容淡入。
-    fn resident_header(&mut self, base: &Card, panel: Rect, cx: f32, p: f32, reveal: f32, env: &Env, resident_day: Option<&ResidentDay>) {
-        if !self.side() {self.shared_header(base,cx,p,reveal,env,resident_day);return;}
+    fn resident_header(&mut self, base: &Card, panel: Rect, cx: f32, p: f32, reveal: f32, env: &Env, resident_day: Option<&ResidentDay>, cmds: &mut Vec<Cmd>) {
+        if !self.side() {self.shared_header(base,cx,p,reveal,env,resident_day,cmds);return;}
         let bar_alpha=1.0-smoothstep(0.0,0.3,p);
         let minimal=self.effective_minimal()&&self.notification_bell().is_none();
         if bar_alpha>0.004 && !minimal {
@@ -4694,7 +4880,7 @@ impl App {
             let c=if bar_alpha<0.8 {c.ghost()} else {c};
             self.side_bar(&c,panel.width(),panel.height(),env,resident_day);
         }
-        if reveal>0.004 {self.shared_header(&base.faded(reveal),base.origin.x+PW/2.0,1.0,reveal,env,None);}
+        if reveal>0.004 {self.shared_header(&base.faded(reveal),base.origin.x+PW/2.0,1.0,reveal,env,None,cmds);}
     }
 
     fn update_pet(&mut self, env: &Env, cx: f32, top:f32) {
@@ -4731,6 +4917,8 @@ impl App {
     // 面板主体：页标题 + 页面（带切页过渡）+ 翻页箭头 + 页码豆
     // ---------------------------------------------------------------
     fn shows_hold_open(&self)->bool {
+        #[cfg(all(windows, feature="sdk-js"))]
+        if self.launcher_page().is_some() { return true; }
         self.hold_open || self.page==SHELF_PAGE && self.calendar.draft.is_none() && self.task_dialog.is_none()
     }
 
@@ -5308,6 +5496,7 @@ impl App {
             let plugin_start=std::time::Instant::now();
             let calendar_on=self.module_on(CALENDAR_PAGE);
             let quota_on=self.quota_active();
+            self.plugins.set_wireless_enabled(self.module_on(BLUETOOTH_PAGE));
             self.plugins.update_quota_shares(&self.quota, quota_on);
             let island_visible = !env.fullscreen_hidden && !env.screen_locked;
             let shown_page = self.plugin_canvas_frame.as_ref()
