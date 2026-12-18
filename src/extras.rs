@@ -2468,7 +2468,9 @@ struct SettingsSearchResult<'a> {
 }
 
 const SETTINGS_SEARCH_ICON_INSET: f32 = 9.5;
-const SETTINGS_SEARCH_TEXT_INSET: i8 = 8;
+const SETTINGS_SEARCH_FIELD_ICON_X: f32 = 16.0;
+const SETTINGS_SEARCH_FIELD_TEXT_X: f32 = 28.0;
+const SETTINGS_SEARCH_FIELD_FONT: f32 = 12.0;
 const SETTINGS_SEARCH_ICON_SIZE: f32 = 23.0;
 const SETTINGS_SEARCH_LINE_HEIGHT: f32 = 17.0;
 const SETTINGS_SEARCH_SUBTITLE_HEIGHT: f32 = 15.0;
@@ -2484,35 +2486,57 @@ fn settings_search_text(text: &str, size: f32, line_height: f32, color: Color32)
 
 fn settings_search_box(ui: &mut egui::Ui, search: &mut String) -> bool {
     let (_, rect) = ui.allocate_space(egui::vec2(160.0, 28.0));
-    let field_fill = settings_color(ui.ctx(), Color32::from_rgb(16,16,19), Color32::WHITE);
     let text_color = settings_color(ui.ctx(), Color32::from_gray(218), Color32::from_gray(60));
     let cursor_color = settings_color(ui.ctx(), Color32::from_gray(230), Color32::from_gray(50));
-    ui.painter().rect_filled(rect, 7.0, field_fill);
+    // 底板要反映本帧的焦点，先占位，输入框处理完再上色。
+    let plate = ui.painter().add(egui::Shape::Noop);
     let clear_rect = Rect::from_center_size(egui::pos2(rect.right() - 14.0, rect.center().y), egui::Vec2::splat(24.0));
-    let text_rect = Rect::from_min_max(rect.min, egui::pos2(clear_rect.left(), rect.bottom()));
-    let background = ui.interact(rect, ui.make_persistent_id("settings-search-background"), egui::Sense::CLICK);
+    let text_rect = Rect::from_min_max(
+        egui::pos2(rect.left() + SETTINGS_SEARCH_FIELD_TEXT_X - 2.0, rect.top()), egui::pos2(clear_rect.left(), rect.bottom()),
+    );
+    let background = ui.interact(rect, ui.make_persistent_id("settings-search-background"), egui::Sense::CLICK)
+        .on_hover_cursor(egui::CursorIcon::Text);
     let mut editor = ui.new_child(egui::UiBuilder::new().max_rect(text_rect)
         .layout(egui::Layout::top_down(egui::Align::Min)));
     editor.set_clip_rect(text_rect.intersect(ui.clip_rect()));
     editor.visuals_mut().text_cursor.stroke = egui::Stroke::new(1.0, cursor_color);
     editor.visuals_mut().text_cursor.preview = false;
     let mut layout_query = |ui: &egui::Ui, text: &str, _width: f32| {
-        ui.fonts(|fonts| fonts.layout_job(settings_search_text(text, 11.0, SETTINGS_SEARCH_LINE_HEIGHT, text_color)))
+        ui.fonts(|fonts| fonts.layout_job(settings_search_text(text, SETTINGS_SEARCH_FIELD_FONT, SETTINGS_SEARCH_LINE_HEIGHT, text_color)))
     };
     let hint = settings_search_text(
-        crate::tr!("搜索设置", "Search settings"), 11.0, SETTINGS_SEARCH_LINE_HEIGHT, Color32::PLACEHOLDER,
+        crate::tr!("搜索设置", "Search settings"), SETTINGS_SEARCH_FIELD_FONT, SETTINGS_SEARCH_LINE_HEIGHT,
+        settings_color(ui.ctx(), Color32::from_gray(146), Color32::from_gray(122)),
     );
     let input = editor.add(egui::TextEdit::singleline(search)
         .id(ui.make_persistent_id("settings-search-input"))
         .frame(false)
-        .margin(egui::Margin { left: SETTINGS_SEARCH_TEXT_INSET, right: 0, top: 2, bottom: 2 })
+        .margin(egui::Margin { left: 2, right: 0, top: 2, bottom: 2 })
         .min_size(text_rect.size())
         .vertical_align(egui::Align::Center)
         .cursor_height(17.0)
         .text_color(text_color)
-        .font(egui::FontId::proportional(11.0))
+        .font(egui::FontId::proportional(SETTINGS_SEARCH_FIELD_FONT))
         .layouter(&mut layout_query)
         .hint_text(hint));
+    let focused = input.has_focus();
+    let field_fill = if focused {
+        settings_color(ui.ctx(), Color32::from_rgb(52,52,58), Color32::WHITE)
+    } else if ui.rect_contains_pointer(rect) {
+        settings_color(ui.ctx(), Color32::from_rgb(46,46,52), Color32::from_rgb(252,253,255))
+    } else {
+        settings_color(ui.ctx(), Color32::from_rgb(40,40,45), Color32::from_rgb(248,249,252))
+    };
+    ui.painter().set(plate, egui::Shape::rect_filled(rect, 7.0, field_fill));
+    let icon_ink = if focused {
+        settings_color(ui.ctx(), Color32::from_gray(218), Color32::from_gray(60))
+    } else {
+        settings_color(ui.ctx(), Color32::from_gray(146), Color32::from_gray(122))
+    };
+    let lens = egui::pos2(rect.left() + SETTINGS_SEARCH_FIELD_ICON_X - 1.0, rect.center().y - 1.0);
+    let icon_stroke = egui::Stroke::new(1.3, icon_ink);
+    ui.painter().circle_stroke(lens, 4.2, icon_stroke);
+    ui.painter().line_segment([lens + egui::Vec2::splat(3.0), lens + egui::Vec2::splat(6.0)], icon_stroke);
     let mut cleared = false;
     if !search.is_empty() {
         let clear_label = crate::tr!("清空搜索", "Clear search");
@@ -2521,6 +2545,9 @@ fn settings_search_box(ui: &mut egui::Ui, search: &mut String) -> bool {
         clear.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), clear_label));
         let ink = settings_color(ui.ctx(), Color32::from_gray(213), Color32::from_gray(64));
         let center = clear_rect.center();
+        if clear.hovered() {
+            ui.painter().circle_filled(center, 9.0, settings_color(ui.ctx(), Color32::from_rgb(72,72,79), Color32::from_rgb(226,230,237)));
+        }
         let half = 3.6;
         for delta in [egui::vec2(half, half), egui::vec2(half, -half)] {
             ui.painter().line_segment([center - delta, center + delta], egui::Stroke::new(1.0, ink));

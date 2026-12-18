@@ -1508,10 +1508,10 @@ fn settings_search_matches_visual_geometry_and_supports_native_editing() {
         _ => None,
     }).unwrap_or_else(|| panic!("缺少 x={x} 的 {label}"));
     let themes = [
-        (Light, "light", egui::Color32::WHITE, 60, 50, 38, 125),
-        (Dark, "dark", egui::Color32::from_rgb(16,16,19), 218, 230, 225, 185),
+        (Light, "light", [egui::Color32::from_rgb(248,249,252), egui::Color32::WHITE], 60, 50, 38, 125),
+        (Dark, "dark", [egui::Color32::from_rgb(40,40,45), egui::Color32::from_rgb(52,52,58)], 218, 230, 225, 185),
     ];
-    for (size, (theme, name, base, ink, caret, primary, category)) in [([600,450], themes[0]),
+    for (size, (theme, name, [idle, focused], ink, caret, primary, category)) in [([600,450], themes[0]),
         ([600,450], themes[1]), ([690,560], themes[0]), ([690,560], themes[1])]
     {
         let mut ui = SettingsSearchUi::at_size(Chinese, theme, size);
@@ -1520,7 +1520,7 @@ fn settings_search_matches_visual_geometry_and_supports_native_editing() {
         for _ in 0..3 { ui.frame(vec![]); }
         let field = |ui: &SettingsSearchUi| ui.h.shapes.iter().find_map(|shape| match &shape.shape {
             egui::Shape::Rect(r) if r.rect.left() == 10.0 && r.rect.top() < 42.0
-                && r.rect.width() == 160.0 && r.fill == base => {
+                && r.rect.width() == 160.0 && r.fill == if ui.ime.is_some() { focused } else { idle } => {
                 assert_eq!(r.corner_radius, egui::CornerRadius::same(7));
                 assert!(r.stroke.is_empty(), "输入框不能画焦点描边");
                 Some(r.rect)
@@ -1531,11 +1531,15 @@ fn settings_search_matches_visual_geometry_and_supports_native_editing() {
         assert_eq!(rect_json(initial), [10.0, 14.0, 160.0, 28.0]);
         assert!(ui.search_clear_strokes().is_empty());
         assert!(ui.ime.is_none());
-        let placeholder = rendered(&ui, "搜索设置", 18.0);
-        assert_eq!((placeholder.1, placeholder.2, placeholder.4), (17.0, 11.0, Some(17.0)));
+        let placeholder = rendered(&ui, "搜索设置", 38.0);
+        assert_eq!((placeholder.1, placeholder.2, placeholder.4), (17.0, 12.0, Some(17.0)));
         assert_eq!(placeholder.0.y + placeholder.1 / 2.0, 28.0);
+        ui.capture(&format!("settings-{width}-{name}-idle.png"));
+        ui.click_at(Pos2::new(26.0, 28.0));
+        assert!(ui.ime.is_some(), "点放大镜也要聚焦");
         ui.click_at(Pos2::new(165.0, 28.0));
         assert!(ui.ime.is_some(), "空白清除区也要聚焦");
+        ui.capture(&format!("settings-{width}-{name}-focused.png"));
         assert_eq!(field(&ui), initial);
         let cursor = ui.h.shapes.iter().find_map(|shape| match &shape.shape {
             egui::Shape::LineSegment { points, stroke } if points[0].x == points[1].x
@@ -1553,8 +1557,8 @@ fn settings_search_matches_visual_geometry_and_supports_native_editing() {
         ui.frame(vec![egui::Event::Ime(egui::ImeEvent::Commit("音乐".into()))]);
         assert_eq!(ui.h.app.settings_search, "音乐");
         assert!(ui.ime.is_some());
-        let text = rendered(&ui, "音乐", 18.0);
-        assert_eq!((text.1, text.2, text.3, text.4), (17.0, 11.0, egui::Color32::from_gray(ink), Some(17.0)));
+        let text = rendered(&ui, "音乐", 38.0);
+        assert_eq!((text.1, text.2, text.3, text.4), (17.0, 12.0, egui::Color32::from_gray(ink), Some(17.0)));
         assert_eq!(text.0.y + text.1 / 2.0, 28.0);
         assert_eq!(ui.search_clear_strokes().len(), 2);
         assert!(ui.text("×", true).is_none());
@@ -1626,7 +1630,7 @@ fn settings_search_matches_visual_geometry_and_supports_native_editing() {
         let long = "abcdefghijklmnopqrstuvwxyz".repeat(4);
         ui.replace_query(&long);
         assert!(ui.h.shapes.iter().any(|shape| matches!(&shape.shape,
-            egui::Shape::Text(t) if t.galley.text() == long && t.pos.x < 18.0 && shape.clip_rect.right() <= 144.0)));
+            egui::Shape::Text(t) if t.galley.text() == long && t.pos.x < 38.0 && shape.clip_rect.left() >= 34.0 && shape.clip_rect.right() <= 144.0)));
         assert_eq!(field(&ui), initial);
         ui.click_at(Pos2::new(145.0, 17.0));
         assert_eq!(ui.h.app.settings_search, "");
