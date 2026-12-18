@@ -16,9 +16,9 @@ impl DeviceKind {
 }
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum BatterySource {Windows,Gatt,UsbReceiver,AirPods}
+pub enum BatterySource {Windows,Gatt,UsbReceiver,AirPods,Plugin}
 impl BatterySource {
-    pub fn label(self)->&'static str {match self {Self::Windows=>crate::tr!("Windows 设备电量", "Windows device battery"),Self::Gatt=>crate::tr!("蓝牙电池服务", "Bluetooth Battery Service"),Self::UsbReceiver=>crate::tr!("2.4G 接收器", "2.4 GHz receiver"),Self::AirPods=>crate::tr!("AirPods 蓝牙广播", "AirPods broadcast")}}
+    pub fn label(self)->&'static str {match self {Self::Windows=>crate::tr!("Windows 设备电量", "Windows device battery"),Self::Gatt=>crate::tr!("蓝牙电池服务", "Bluetooth Battery Service"),Self::UsbReceiver=>crate::tr!("2.4G 接收器", "2.4 GHz receiver"),Self::Plugin=>crate::tr!("插件设备电量", "Plugin battery"),Self::AirPods=>crate::tr!("AirPods 蓝牙广播", "AirPods broadcast")}}
 }
 
 #[derive(Clone,Debug,PartialEq,Eq)]
@@ -32,11 +32,17 @@ pub struct BatteryReading {
     /// None 表示来源没有上报充电状态。
     pub charging:Option<bool>,
     pub approximate:bool,
+    /// Explicit source freshness; a recent observation may still be a cached value.
+    pub fresh:bool,
+    pub fresh_for:Duration,
+    /// The host supplies the installed plugin's name, never a source-provided label.
+    pub plugin_label:Option<String>,
 }
 impl BatteryReading {
     pub(crate) fn new(percent:u8,source:BatterySource,observed:Instant,charging:Option<bool>)->Self {
-        Self{percent,source,observed,value_since:observed,charging,approximate:false}
+        Self{percent,source,observed,value_since:observed,charging,approximate:false,fresh:true,fresh_for:FRESH_FOR,plugin_label:None}
     }
+    pub fn label(&self)->&str {self.plugin_label.as_deref().unwrap_or_else(||self.source.label())}
 }
 
 #[derive(Clone,Debug,PartialEq,Eq)]
@@ -85,7 +91,7 @@ impl Device {
     pub(crate) fn icon_kind(&self)->DeviceKind {
         if self.kind==DeviceKind::Receiver24G {self.receiver_icon_kind.unwrap_or(self.kind)} else {self.kind}
     }
-    pub fn stale_at(&self,now:Instant)->bool {!self.connected||self.reading.as_ref().is_some_and(|r|now.saturating_duration_since(r.observed)>FRESH_FOR)}
+    pub fn stale_at(&self,now:Instant)->bool {!self.connected||self.reading.as_ref().is_some_and(|r|!r.fresh||now.saturating_duration_since(r.observed)>r.fresh_for)}
     pub fn summary(&self)->String {match self.battery.filter(|_|!self.stale_at(Instant::now())) {
         Some(b)=>format!("{} · 电量 {}{b}%",self.name,if self.reading.as_ref().is_some_and(|reading|reading.approximate) {"≈"} else {""}),
         None=>self.name.clone()
@@ -187,7 +193,7 @@ impl State {
     pub fn devices(&self,now:Instant)->Vec<Device> {
         let mut devices:Vec<_>=self.entries.iter().filter(|e|e.kind!=DeviceKind::Phone).map(|e|{
             let reading=e.readings.iter().filter(|r|r.active).map(|r|&r.value).max_by_key(|r|{
-                let fresh=now.saturating_duration_since(r.observed)<=FRESH_FOR;
+                let fresh=r.fresh&&now.saturating_duration_since(r.observed)<=r.fresh_for;
                 (fresh,fresh&&r.source==BatterySource::Gatt,r.observed)
             }).cloned();
             Device{id:e.key.clone(),name:e.name.clone(),kind:e.kind,battery:reading.as_ref().map(|r|r.percent),reading,connected:e.connected,..Device::default()}

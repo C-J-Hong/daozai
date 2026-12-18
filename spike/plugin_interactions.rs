@@ -540,6 +540,7 @@ impl Record {
             "quota" => quota_on,
             "pages" => package.manifest.is_pinned_component()
                 && (self.source_kind().is_none() || self.source_grant().is_some()),
+            "wireless" => self.source_grant().is_some(),
             "status" => {
                 !self.status_page_disabled
                     && (!package.manifest.requires_ready_source() || self.source_grant().is_some())

@@ -60,6 +60,9 @@ mod source_read;
 #[cfg(windows)]
 #[path = "source_write.rs"]
 mod source_write;
+#[path = "wireless.rs"]
+mod wireless_output;
+pub(crate) use wireless_output::PluginWirelessDevice;
 #[path = "script_settings.rs"]
 mod script_settings;
 #[path = "settings_info.rs"]
@@ -488,6 +491,8 @@ struct Output {
     #[serde(default)]
     quota: Option<PluginQuota>,
     #[serde(default)]
+    wireless: Option<Vec<PluginWirelessDevice>>,
+    #[serde(default)]
     status: Option<PluginStatus>,
     #[serde(default)]
     canvas: Option<Value>,
@@ -763,6 +768,10 @@ impl Manifest {
             || christmas && (!cfg!(windows) || m.owner != "status" || !m.permissions.is_empty())
         {
             return Err(fail("圣诞桌面能力仅适用于 Windows 上的官方圣诞桌面插件"));
+        }
+        if m.has_capability("wireless.devices") && (m.permissions.len() != 1
+            || !matches!(m.permissions.get(SOURCE_PERMISSION).and_then(Value::as_str), Some("file" | "loopback"))) {
+            return Err(fail("无线设备来源需要用户授权的 file 或 loopback 只读数据源"));
         }
         if m.navigation_icon.is_some() && (m.owner != "status" || !m.has_capability("status.page")) {
             return Err(fail("navigationIcon 只适用于声明了 status.page 的独立功能插件"));
@@ -1617,6 +1626,12 @@ impl Package {
                 return Err(fail("额度来源需要返回格式有效的 quota 或 null"));
             }
         }
+        if let Some(devices) = &output.wireless {
+            if !has(Surface::WirelessDevices) {
+                return Err(fail("此插件未声明 wireless.devices 能力"));
+            }
+            wireless_output::validate(devices, now).map_err(fail)?;
+        }
         if let Some(notice) = &mut output.notice {
             if !self.manifest.has_capability("notice") {
                 return Err(fail("插件提醒需要声明 notice 能力"));
@@ -1634,6 +1649,7 @@ impl Package {
             output.status = None;
             output.quota = None;
             output.pinned = None;
+            output.wireless = None;
         }
         if has(Surface::TasksCard) {
             // 只有卡片一种输出时必须有字；同时有其他输出时，空字表示这次不显示卡片。
@@ -1783,6 +1799,7 @@ pub struct LocalPlugins {
     quota: BTreeMap<String, PluginQuota>,
     quota_accounts: Vec<plugin_quota_read::Share>,
     quota_shares_updated: Option<(Instant, bool)>,
+    wireless_outputs: BTreeMap<String, Vec<PluginWirelessDevice>>,
     status: BTreeMap<String, std::result::Result<(u64, PluginStatus), StatusHealth>>,
     interactions: InteractionState,
     keyboard_jump: Option<(String, String)>,
@@ -1847,6 +1864,7 @@ impl LocalPlugins {
             quota: BTreeMap::new(),
             quota_accounts: Vec::new(),
             quota_shares_updated: None,
+            wireless_outputs: BTreeMap::new(),
             status: BTreeMap::new(),
             interactions: InteractionState::default(),
             keyboard_jump: None,
@@ -2168,6 +2186,7 @@ impl LocalPlugins {
         self.cards.remove(id);
         self.markers.remove(id);
         self.quota.remove(id);
+        self.wireless_outputs.remove(id);
         self.status.remove(id);
         self.interactions.forget(id);
         self.pinned.set_output(id, None);
@@ -2554,6 +2573,7 @@ impl LocalPlugins {
                 self.quota.clear();
                 self.live.retain(|surface| *surface != Surface::Quota);
             }
+            "wireless" => self.wireless_outputs.clear(),
             "status" => self.status.clear(),
             _ => {}
         }
@@ -2580,6 +2600,20 @@ impl LocalPlugins {
     #[cfg(test)]
     fn tick(&mut self, tasks_on: bool, calendar_on: bool, today: &str) {
         self.tick_features(tasks_on, calendar_on, false, today);
+    }
+
+    /// Mirrors the native wireless module. It never grants an external source.
+    pub(crate) fn set_wireless_enabled(&mut self, enabled: bool) {
+        let was_on=self.live.contains(&Surface::WirelessDevices);
+        if was_on && !enabled {
+            self.pause_owner("wireless");
+            self.live.retain(|surface| *surface!=Surface::WirelessDevices);
+        } else if enabled && !was_on {
+            self.live.push(Surface::WirelessDevices);
+            let records=&self.records;
+            self.next.retain(|id,_| !records.get(id).and_then(|record|record.package.as_ref())
+                .is_some_and(|package|package.manifest.has_surface(Surface::WirelessDevices)));
+        }
     }
 
     #[cfg(test)]
@@ -2721,7 +2755,7 @@ impl LocalPlugins {
                 Ok(Some(ref output)) if preserve_status && output.status.as_ref().is_none_or(|status| {
                     status.state == crate::plugin_status::StatusState::Offline
                 }) => {}
-                Ok(Some(Output { card, marker, quota, status, notice, next_refresh_at, pinned, goto, form_reads, .. })) => {
+                Ok(Some(Output { card, marker, quota, wireless, status, notice, next_refresh_at, pinned, goto, form_reads, .. })) => {
                     if let Some((event, page)) = job.keyboard_event.zip(goto) {
                         self.keyboard_jump = Some((event, page));
                     }
@@ -2765,6 +2799,10 @@ impl LocalPlugins {
                         // 模块关着时这一位置的结果直接丢掉，重新打开时会补算。
                         let shown = surface == Surface::StatusPage || live.contains(&surface);
                         match surface {
+                            Surface::WirelessDevices => match &wireless {
+                                Some(devices) if shown => { self.wireless_outputs.insert(id.clone(),devices.clone()); }
+                                _ => { self.wireless_outputs.remove(&id); }
+                            },
                             Surface::IslandPinned => self.pinned.set_output(&id, pinned.as_ref()),
                             Surface::StatusPage => match &status {
                                 Some(status) => {
@@ -2803,6 +2841,7 @@ impl LocalPlugins {
                 _ if stale_view => {}
                 Ok(None) if preserve_status => {}
                 Ok(None) => {
+                    self.wireless_outputs.remove(&id);
                     self.errors.remove(&id);
                     if !job.background_refresh { self.interactions.forms.remove(&id); }
                     self.pinned.set_output(&id, None);
@@ -2823,6 +2862,7 @@ impl LocalPlugins {
                     self.cards.remove(&id);
                     self.markers.remove(&id);
                     self.quota.remove(&id);
+                    self.wireless_outputs.remove(&id);
                     self.status.remove(&id);
                     if !job.background_refresh { self.interactions.forms.remove(&id); }
                     self.pinned.set_output(&id, None);
@@ -2847,6 +2887,8 @@ impl LocalPlugins {
                     && r.enabled
                     && r.package.as_ref().is_some_and(|pkg| {
                         r.owner_on(tasks_on, calendar_on, quota_on)
+                            && (!pkg.manifest.has_surface(Surface::WirelessDevices)
+                                || self.live.contains(&Surface::WirelessDevices))
                             && (settings_due || self.interactions.has_call(id) || self.next.get(*id).is_none_or(|next| {
                                 pkg.manifest.has_capability("timer")
                                     && next.due(|| if visible(id) { r.refresh_interval() } else { standard_interval }) <= now
@@ -3079,6 +3121,7 @@ impl LocalPlugins {
                     });
                 }
                 Err(_) => {
+                    self.wireless_outputs.remove(&id);
                     if let Some(next) = self.next.get_mut(&id) {
                         next.record_result(false);
                     }
@@ -3122,6 +3165,15 @@ impl LocalPlugins {
             let record = self.records.get(id).filter(|record| record.enabled)?;
             let package = record.package.as_ref()?;
             Some((id.as_str(), package.manifest.name.as_str(), quota))
+        })
+    }
+
+    pub(crate) fn wireless_sources(&self) -> impl Iterator<Item = (&str, &str, &[PluginWirelessDevice])> {
+        self.wireless_outputs.iter().filter_map(|(id,devices)| {
+            if !self.live.contains(&Surface::WirelessDevices) { return None; }
+            let record=self.records.get(id).filter(|record|record.enabled && !record.market_revoked && record.source_grant().is_some())?;
+            let package=record.package.as_ref().filter(|package|package.manifest.has_surface(Surface::WirelessDevices))?;
+            Some((id.as_str(),package.manifest.name.as_str(),devices.as_slice()))
         })
     }
 
@@ -3276,6 +3328,9 @@ mod quota_source_tests;
 #[cfg(all(test, windows))]
 #[path = "status_source_tests.rs"]
 mod status_source_tests;
+#[cfg(all(test, windows))]
+#[path = "wireless_source_tests.rs"]
+pub(crate) mod wireless_source_tests;
 #[cfg(test)]
 #[path = "script_input_tests.rs"]
 mod script_input_tests;
