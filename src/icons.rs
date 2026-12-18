@@ -83,6 +83,12 @@ fn file_icon(path: &Path, is_dir: bool) -> Option<ColorImage> {
 }
 
 #[cfg(windows)]
+pub(crate) fn app_icon(path: &Path) -> Option<ColorImage> {
+    let (w,h,px)=thumbnail(path,64,windows::Win32::UI::Shell::SIIGBF_ICONONLY)?;
+    Some(ColorImage::from_rgba_premultiplied([w,h],&px))
+}
+
+#[cfg(windows)]
 fn thumbnail(path: &Path, size: i32, flags: windows::Win32::UI::Shell::SIIGBF) -> Option<(usize, usize, Vec<u8>)> {
     use std::os::windows::ffi::OsStrExt;
     use windows::core::PCWSTR;

@@ -1002,7 +1002,32 @@ pub fn pick_files_for(title:&str,multiple:bool) -> Result<Vec<std::path::PathBuf
     pick_items_for(title,options)
 }
 
-#[cfg(feature = "sdk-js")]
+pub(crate) fn shortcut_target(path: &std::path::Path) -> std::result::Result<std::path::PathBuf,Box<dyn std::error::Error>> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::{
+        core::{Interface, PCWSTR},
+        Win32::{
+            System::Com::{CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ},
+            UI::Shell::{IShellLinkW, ShellLink, SLGP_RAWPATH},
+        },
+    };
+    let path: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut target = vec![0; 32768];
+    let mut arguments = [0; 2];
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+        link.cast::<IPersistFile>()?.Load(PCWSTR(path.as_ptr()), STGM_READ)?;
+        link.GetArguments(&mut arguments)?;
+        if arguments[0] != 0 {
+            return Err("请选择无启动参数的本机应用快捷方式".into());
+        }
+        link.GetPath(&mut target, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32)?;
+    }
+    let end = target.iter().position(|&code| code == 0).filter(|&end| end > 0)
+        .ok_or_else(|| "快捷方式没有可用的本机目标")?;
+    Ok(String::from_utf16(&target[..end])?.into())
+}
+
 pub fn pick_plugin_app() -> Result<Option<std::path::PathBuf>> {
     use windows::Win32::UI::Shell::*;
     let title = crate::tr!("选择本机应用或快捷方式", "Choose a local app or shortcut");

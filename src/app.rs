@@ -1142,6 +1142,8 @@ pub struct App {
     pub(crate) music_volume_ui: Option<(u32,bool)>,
     pub(crate) music_volume_quiet_until: f64,
     pub(crate) music_volume_open: bool,
+    pub(crate) music_launcher: crate::music_launcher::Launcher,
+    pub(crate) music_picker: crate::avoidance::Picker,
     /// 拖动进度条松手后先用本地目标值显示：播放器回报新位置有延迟，等追上、换歌或超时再交还（来自 PR #162）。
     pub(crate) music_seek_ui: Option<(f64,String)>,
     pub(crate) music_seek_quiet_until: f64,
@@ -1377,6 +1379,8 @@ impl App {
             music_volume_ui: None,
             music_volume_quiet_until: 0.0,
             music_volume_open: false,
+            music_launcher: Default::default(),
+            music_picker: Default::default(),
             music_seek_ui: None,
             music_seek_quiet_until: 0.0,
             music_restart_at: None,
@@ -2278,7 +2282,7 @@ impl App {
         PAGE_SETTINGS_TABS.get(page).copied().unwrap_or(crate::extras::SETTINGS_TAB_PAGES)
     }
 
-    fn open_page_settings(&mut self, page: usize) {
+    pub(crate) fn open_page_settings(&mut self, page: usize) {
         #[cfg(feature="sdk-js")]
         if let Some(id) = page.checked_sub(PAGE_NAMES.len())
             .and_then(|index| self.status_pages.get(index)).map(|(id, _)| id.clone())
