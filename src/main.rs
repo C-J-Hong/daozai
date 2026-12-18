@@ -1226,14 +1226,15 @@ impl eframe::App for Shell {
                 glass, out.blur, ppp, out.editing && interactive, interactive && out.expanded,
                 out.resident_clip.as_deref().filter(|_| !hidden_now),
             );
-            // 极简模式收起时：仍保留点击穿透，但把显示条交给触摸专用命中，手指可以在条上轻点展开。
-            let touch_strip = (!hidden_now && out.click_through && out.notice_hit.is_none())
-                .then(|| r(out.hit)).filter(|hit| hit.2 > 0.0 && hit.3 > 0.0);
-            native.set_touch_strip_hit(touch_strip, ppp);
-            // 全屏隐藏：窗口缩成岛仔原本位置的一小块不可见触摸唤醒区；鼠标命中仍由 HTTRANSPARENT 透传。
-            native.set_hidden_touch_wake((hidden_now && !out.handoff_hidden).then(|| r(out.hit)).filter(|hit| hit.2 > 0.0 && hit.3 > 0.0), ppp);
-            // 触摸展开会话期间临时监看窗口外的空白点击，确保点屏幕空白处能立刻收起。
-            native.set_touch_blank_watch(!hidden_now && self.app.touch_blank_watch_active());
+            // 仅触摸屏需要保留唤醒区和临时监听，普通鼠标沿用系统穿透。
+            let touch_only = !out.handoff_hidden && (hidden_now || out.click_through && out.notice_hit.is_none());
+            let watch_blank = !hidden_now && self.app.touch_blank_watch_active();
+            let has_touch = (touch_only || watch_blank) && !env.screen_locked && unsafe {
+                use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_MAXIMUMTOUCHES};
+                GetSystemMetrics(SM_MAXIMUMTOUCHES) > 0
+            };
+            native.set_touch_region((has_touch && touch_only).then(|| r(out.hit)), ppp, hidden_now);
+            native.set_touch_blank_watch(has_touch && watch_blank);
             let repaint_start=Instant::now();
             if let Some(wait)=wait {
                 ctx.request_repaint_after(wait);

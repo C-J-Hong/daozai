@@ -237,17 +237,22 @@ unsafe extern "system" fn on_touch_blank_tap(code:i32,wp:WPARAM,lp:LPARAM)->LRES
 }
 
 /// 全局按键轮询兜底：某些全屏应用/触摸路径不会把触点提升成可被 WH_MOUSE_LL 看到的左键消息。
-/// 只在空白监看会话内以 12ms 间隔轮询，未激活时 40ms 空转，不常驻占用 CPU。
+/// 仅在触摸展开期间轮询，会话结束就退出。
 fn ensure_touch_blank_poller(ctx:eframe::egui::Context) {
     if TOUCH_BLANK_POLLER.swap(true,Ordering::AcqRel) { return; }
     let spawned=std::thread::Builder::new().name("daozai-touch-blank".into()).spawn(move||{
         let mut was_down=false;
         let mut armed=false;
         loop {
-            let active=TOUCH_BLANK_TARGET.load(Ordering::Acquire)!=0;
-            std::thread::sleep(Duration::from_millis(if active {12} else {40}));
+            std::thread::sleep(Duration::from_millis(12));
             let raw=TOUCH_BLANK_TARGET.load(Ordering::Acquire);
-            if raw==0 {armed=false;was_down=false;continue;}
+            if raw==0 {
+                TOUCH_BLANK_POLLER.store(false,Ordering::Release);
+                // 交接时若已有新会话，确保只留一个监听线程。
+                if TOUCH_BLANK_TARGET.load(Ordering::Acquire)==0 || TOUCH_BLANK_POLLER.swap(true,Ordering::AcqRel) {return;}
+                armed=false;
+                continue;
+            }
             unsafe {
                 let hwnd=HWND(raw as *mut _);
                 if !IsWindow(hwnd).as_bool() {TOUCH_BLANK_TARGET.store(0,Ordering::Release);armed=false;was_down=false;continue;}
@@ -1728,11 +1733,12 @@ impl Window {
         (wait,timings)
     }
 
-    /// 极简模式收起时点击穿透：只把岛仔显示条作为触摸命中的目标，鼠标命中仍由 `HTTRANSPARENT` 透传。
+    /// 极简和全屏隐藏时只为触摸保留命中区，按住穿透键时仍把输入全部交给下层。
     /// `strip` 是画布逻辑坐标的 (left, top, width, height)，与 `FrameOut` 的矩形元组一致；None 时关闭触摸专用命中。
-    pub fn set_touch_strip_hit(&mut self, strip: Option<(f32, f32, f32, f32)>, ppp: f32) {
+    pub fn set_touch_region(&mut self, strip: Option<(f32, f32, f32, f32)>, ppp: f32, hidden: bool) {
         TOUCH_PPP.store(ppp.to_bits(), Ordering::Relaxed);
-        let Some((l, t, w, h)) = strip else {
+        let hold = CLICK_THROUGH_HOLD.get();
+        let Some((l, t, w, h)) = strip.filter(|_| !(hold.hwnd == self.hwnd && hold.active)) else {
             TOUCH_WAKE_ONLY.store(false, Ordering::Relaxed);
             return;
         };
@@ -1746,7 +1752,16 @@ impl Window {
         *hit().lock().unwrap_or_else(|e| e.into_inner()) = vec![strip];
         TOUCH_WAKE_ONLY.store(true, Ordering::Relaxed);
         unsafe {
-            // update 因点击穿透加了 WS_EX_TRANSPARENT；触摸需要能进窗口，改为只对鼠标返回 HTTRANSPARENT。
+            if hidden {
+                let rgn = CreateRectRgn(strip.0, strip.1, strip.2, strip.3);
+                if SetWindowRgn(self.hwnd, rgn, false) != 0 {
+                    self.region = strip;
+                    self.glass = None;
+                } else {
+                    let _ = DeleteObject(rgn);
+                }
+            }
+            // WS_EX_TRANSPARENT 也会透传触摸，此处由 WM_NCHITTEST 单独放行鼠标。
             let keep_layered = self.crop.bridge_visible || matches!(self.layering, Layering::Active(_));
             set_mouse_passthrough_style(self.hwnd, false, keep_layered);
         }
@@ -1778,36 +1793,6 @@ impl Window {
         }
     }
 
-    /// 全屏隐藏期间保留的不可见触摸唤醒区（画布逻辑坐标 left/top/width/height）；None 恢复正常状态。
-    /// 正常帧的 `update` 已把区域、命中和样式恢复好，这里只在隐藏帧末尾覆盖成触摸专用的小区域。
-    pub fn set_hidden_touch_wake(&mut self, wake: Option<(f32, f32, f32, f32)>, ppp: f32) {
-        TOUCH_PPP.store(ppp.to_bits(), Ordering::Relaxed);
-        let Some((l, t, w, h)) = wake else {
-            TOUCH_WAKE_ONLY.store(false, Ordering::Relaxed);
-            return;
-        };
-        let px = |v: f32| (v * ppp).round() as i32;
-        let [ox, oy] = self.paint_offset().unwrap_or_default();
-        let wake = (px(l) - ox, px(t) - oy, px(l + w) - ox, px(t + h) - oy);
-        if wake.0 >= wake.2 || wake.1 >= wake.3 {
-            TOUCH_WAKE_ONLY.store(false, Ordering::Relaxed);
-            return;
-        }
-        *hit().lock().unwrap_or_else(|e| e.into_inner()) = vec![wake];
-        TOUCH_WAKE_ONLY.store(true, Ordering::Relaxed);
-        unsafe {
-            let rgn = CreateRectRgn(wake.0, wake.1, wake.2, wake.3);
-            if SetWindowRgn(self.hwnd, rgn, false) != 0 {
-                self.region = wake;
-                self.glass = None;
-            } else {
-                let _ = DeleteObject(rgn);
-            }
-            // 不能挂 WS_EX_TRANSPARENT（触摸也会被穿透出去），鼠标透传交给 WM_NCHITTEST 的 HTTRANSPARENT。
-            let keep_layered = self.crop.bridge_visible || matches!(self.layering, Layering::Active(_));
-            set_mouse_passthrough_style(self.hwnd, false, keep_layered);
-        }
-    }
 }
 
 fn set_island_hotkey(hwnd: HWND, shortcut: Option<KeyCombination>) -> bool {
@@ -2553,6 +2538,9 @@ mod tests {
                 CLICK_THROUGH_HOLD.set(ClickThroughHold { hwnd: island, ..Default::default() });
                 assert!(ClickThroughHold::sync(true, false));
                 assert!(native.holding_through_strip(), "按住穿透键时不能激活悬停展开");
+                native.set_touch_region(Some(region),1.0,false);
+                assert_ne!(GetWindowLongPtrW(island,GWL_EXSTYLE) & WS_EX_TRANSPARENT.0 as isize,0,
+                    "触摸唤醒不能取消用户按住的跨进程穿透");
                 assert!(ClickThroughHold::sync(false, true));
                 assert!(native.holding_through_strip(), "先松热键也要等底层鼠标操作完成");
                 assert!(!ClickThroughHold::sync(false, false));

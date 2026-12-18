@@ -312,6 +312,14 @@ fn time_island_scrubs_only_from_the_track_and_follows_horizontal_drags_until_rel
     assert_ne!(h.cursor_icon,egui::CursorIcon::None);
     h.hover(H::local(100.,201.),0.1);
     assert!(is_time(&h,"20:00"),"在轨道外松开后预览不再移动");
+
+    h.hover(from,0.1);
+    h.frame(vec![button(from,true)]);
+    h.hover(off,0.1);
+    h.frame(vec![egui::Event::WindowFocused(false)]);
+    h.hover(H::local(100.,201.),0.1);
+    assert!(is_time(&h,"20:00"),"丢失焦点后结束拖动");
+    assert_ne!(h.cursor_icon,egui::CursorIcon::None);
 }
 
 #[test]

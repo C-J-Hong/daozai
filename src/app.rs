@@ -3479,6 +3479,11 @@ impl App {
         let volume_dragging=self.music_volume_open && ctx.is_being_dragged(egui::Id::new(("card-drag",true,"m-volume-track")));
         let time_dragging=self.page==TIME_ISLAND_PAGE
             && ctx.is_being_dragged(egui::Id::new(("card-drag",true,"island-timeline")));
+        // 切走窗口可能收不到抬起事件，不能让预览一直跟着鼠标。
+        let cancel_time_drag=time_dragging && (env.screen_locked || env.fullscreen_hidden
+            || ctx.input(|i|i.events.iter().any(|e|matches!(e,egui::Event::WindowFocused(false)))));
+        if cancel_time_drag {ctx.stop_dragging();}
+        let time_dragging=time_dragging && !cancel_time_drag;
         if opening_area_hovered && !page_hover && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.hover_lock = true;
         }
