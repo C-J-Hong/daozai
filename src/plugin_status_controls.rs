@@ -323,8 +323,10 @@ impl<'a> Interaction<'a> {
                 ui.ctx().request_repaint();
             }
         }
-        self.response.gained_focus |= response.gained_focus();
-        self.response.focused |= c.live && self.editable && response.has_focus();
+        // 窗口默认不激活，首次点击时需先放行系统焦点，下一帧才能收到输入法事件。
+        let activate = response.gained_focus() || response.clicked() && !response.has_focus();
+        self.response.gained_focus |= c.live && self.editable && activate;
+        self.response.focused |= c.live && self.editable && (activate || response.has_focus());
         FieldEntry { response, submitted }
     }
 }
