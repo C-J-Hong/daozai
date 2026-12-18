@@ -1463,7 +1463,8 @@ fn settings_search_scrolls_long_lists_and_resets_for_new_queries() {
             && shape.clip_rect.contains_rect(t.visual_bounding_rect())));
     ui.type_query("通用");
     assert!(title_visible(&ui, "通用"));
-    for _ in 0..4 {
+    // 时区等选项增加后，滚动距离要足以让末行完整露出。
+    for _ in 0..8 {
         ui.frame(vec![
             egui::Event::PointerMoved(Pos2::new(100.0, 240.0)),
             egui::Event::MouseWheel {

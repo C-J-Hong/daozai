@@ -1,4 +1,4 @@
-use eframe::egui::{self, Color32, Rect};
+use eframe::egui::{self, Rect};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Target {

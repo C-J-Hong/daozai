@@ -2216,7 +2216,7 @@ pub(crate) fn settings_search_items(tab: usize) -> &'static [(Target, SettingsTe
             (Target::ClickThroughKey, ("鼠标穿透快捷键", "Click-through key"), NO_SEARCH_ALIAS),
             (Target::Theme, ("主题", "Theme"), ("设置页外观|深色模式|暗色模式|深色|暗色|浅色模式|亮色模式|浅色|亮色|跟随系统",
                 "Settings Appearance|Dark mode|Light mode|Dark|Light|Follow system")),
-            (Target::ClockTimeZone, ("时区", "Time Zone"), ("城市时间|世界时钟", "Timezone|World clock")),
+            (Target::ClockTimeZone, ("时区", "Time Zone"), ("城市时间", "Timezone")),
             (Target::TimeFormat, ("时间制式", "Time Format"), ("12小时|24小时|12小时制|24小时制|12/24小时制|时钟", "12-hour|24-hour|12/24-hour|Clock")),
             (Target::TimeOfDay, ("时段文字", "Time of Day"), NO_SEARCH_ALIAS),
             (Target::ClockSeconds, ("显示秒数", "Show Seconds"), NO_SEARCH_ALIAS),
