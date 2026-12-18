@@ -1763,15 +1763,9 @@ fn about_sponsor(ui:&mut egui::Ui){
             let width=ui.available_width()-100.0-ui.spacing().item_spacing.x;
             ui.allocate_ui_with_layout(egui::vec2(width,40.0),egui::Layout::top_down(egui::Align::Min).with_main_align(egui::Align::Center),|ui|{
                 ui.spacing_mut().item_spacing.y=2.0;
-                ui.spacing_mut().interact_size.y=19.0;
-                ui.horizontal_wrapped(|ui|{
-                    ui.label(egui::RichText::new(crate::tr!("AI 会员订阅", "AI Subscriptions")).size(16.0).strong());
-                    egui::Frame::new().fill(tint).corner_radius(5.0).inner_margin(egui::Margin::symmetric(6,2)).show(ui,|ui|{
-                        ui.label(egui::RichText::new(crate::tr!("黑猫404 · 友情赞助", "Black Cat 404 · Sponsor")).size(11.0).color(accent));
-                    });
-                });
+                ui.label(egui::RichText::new(crate::tr!("AI会员订阅自助充值小站", "AI Subscription Top-ups")).size(16.0).strong());
                 let hint=settings_color(ui.ctx(),Color32::from_gray(185),Color32::from_gray(85));
-                ui.label(egui::RichText::new(crate::tr!("涵盖 GPT、Gemini 等主流 AI 会员订阅", "Includes GPT, Gemini and more")).size(12.0).color(hint));
+                ui.label(egui::RichText::new(crate::tr!("低价代充，友情赞助", "Low-cost top-ups · Sponsored")).size(12.0).color(hint));
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
                 let label=egui::RichText::new(crate::tr!("进入店铺 ↗", "Visit shop ↗")).size(13.0).color(accent);

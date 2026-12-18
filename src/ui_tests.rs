@@ -9600,7 +9600,7 @@ fn about_support_preview() {
                 image::save_buffer(dest.join(format!("about-{}-{mode}.png",if dark{"dark"}else{"light"})),&rgba,690,560,image::ColorType::Rgba8).unwrap();
                 let has_wechat=child.shapes.iter().any(|shape|matches!(&shape.shape,egui::Shape::Text(text) if text.galley.text()=="微信支付"));
                 assert_eq!(has_wechat,open);
-                let sponsor=child.shapes.iter().any(|shape|matches!(&shape.shape,egui::Shape::Text(text) if text.galley.text()=="黑猫404 · 友情赞助"));
+                let sponsor=child.shapes.iter().any(|shape|matches!(&shape.shape,egui::Shape::Text(text) if text.galley.text()=="AI会员订阅自助充值小站"));
                 assert_eq!(sponsor,!open && !wall,"仅在关于页常态显示赞助入口");
                 if wall {
                     assert!(child.shapes.iter().any(|shape| matches!(&shape.shape,egui::Shape::Rect(image)
@@ -9608,7 +9608,7 @@ fn about_support_preview() {
                         "感谢墙应撑满可用宽度，超出窗口的部分可滚动查看");
                 }
                 let labels: &[&str] = match mode {
-                    "closed" => &["请喝咖啡 · 支持作者", "完全自愿 · 感谢每一份支持 · 不影响功能使用", "最近支持", "查看感谢墙 →", "黑猫404 · 友情赞助", "AI 会员订阅", "涵盖 GPT、Gemini 等主流 AI 会员订阅", "进入店铺 ↗"],
+                    "closed" => &["请喝咖啡 · 支持作者", "完全自愿 · 感谢每一份支持 · 不影响功能使用", "最近支持", "查看感谢墙 →", "AI会员订阅自助充值小站", "低价代充，友情赞助", "进入店铺 ↗"],
                     "open" => &["返回", "完全自愿 · 感谢每一份支持 · 不影响功能使用"],
                     _ => &["感谢墙", "← 返回", "按累计支持排序"],
                 };
