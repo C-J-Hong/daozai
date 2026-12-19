@@ -1125,23 +1125,33 @@ impl Window {
 
     /// 归属到任务栏：系统始终把归属窗口排在任务栏上面，打开开始菜单、任务栏升到更高层时也一起上去。
     /// 传 None 时恢复独立窗口。归属必须在任务栏升层之前建立，之后再设无效。
-    pub fn follow_taskbar(&mut self,taskbar:Option<isize>) {
+    /// 返回岛体是否已经归属到任务栏。
+    pub fn follow_taskbar(&mut self,taskbar:Option<isize>)->bool {
         let owner=taskbar.map(|handle|HWND(handle as _)).filter(|hwnd|unsafe{IsWindow(*hwnd)}.as_bool());
-        if owner.is_none() && self.taskbar_owned.is_empty() {return;}
+        if owner.is_none() && self.taskbar_owned.is_empty() {return false;}
+        // 任务栏在高层时读不到属主。此时解除归属后没法再挂上，等它回到普通层再解除。
+        if owner.is_none() && self.taskbar_owned.iter().any(|&(hwnd,taskbar)|unsafe {
+            IsWindow(HWND(hwnd as _)).as_bool() && IsWindow(HWND(taskbar as _)).as_bool() && GetWindow(HWND(hwnd as _),GW_OWNER).unwrap_or_default().is_invalid()
+        }) {return false;}
         let wanted=owner.unwrap_or_default();
         let mut windows=vec![self.hwnd];
         if let Layering::Active(layered)=&self.layering {windows.push(layered.display());}
+        let visible=windows.len();
         if let Some(backdrop)=&self.backdrop {windows.push(backdrop.hwnd());}
         // 任务栏升层期间设置不会生效，读回一致才算归属成功，否则下一帧再试；已归属的窗口升层后读不到属主，不再重设。
         let previous=std::mem::take(&mut self.taskbar_owned);
-        for hwnd in windows {
+        let mut attached=owner.is_some();
+        for (index,hwnd) in windows.into_iter().enumerate() {
             let pair=(hwnd.0 as isize,wanted.0 as isize);
             let owned=previous.contains(&pair) || unsafe {
                 SetWindowLongPtrW(hwnd,GWLP_HWNDPARENT,pair.1);
                 GetWindow(hwnd,GW_OWNER).unwrap_or_default()==wanted
             };
             if owned && owner.is_some() {self.taskbar_owned.push(pair);}
+            // 模糊底板排在最后，缺了它岛体仍然可见。
+            if !owned && index<visible {attached=false;}
         }
+        attached
     }
 
     /// 点击任务栏会把它提到岛仔上面，这里恢复输入窗口、分层画面和模糊底板的层级，不改变前台焦点。

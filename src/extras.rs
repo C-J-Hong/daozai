@@ -4031,8 +4031,12 @@ impl App {
                             }));
                             if self.settings.dock.is_side() {settings_hint(ui,crate::tr!("左右停靠时竖向排列；吉祥物和岛上歌词在顶部或底部停靠时显示。", "Side docking uses a vertical layout. Dock at the top or bottom for the mascot and lyrics."));}
                             let taskbar=self.settings.in_taskbar();
-                            if taskbar {settings_hint(ui,crate::tr!("收起时放进任务栏的空位，展开后停在任务栏上方。位置按空位自动选择；任务栏放不下或设为自动隐藏时，按底部停靠显示。", "Sits in a free area of the taskbar and opens above it. The spot is chosen automatically. If there is no room or the taskbar auto-hides, the island docks at the bottom."));}
+                            if taskbar {settings_hint(ui,crate::tr!("收起时放进任务栏的空位，展开后停在任务栏上方。展开后按住日期时间可以拖进或拖出任务栏。空位不够时，从排在最后的常驻组件开始收起；完全放不下或任务栏设为自动隐藏时，按底部停靠显示。", "Sits in a free area of the taskbar and opens above it. Drag the date and time in the expanded view to move it in or out of the taskbar. When space is tight, items are hidden starting from the last one. If nothing fits or the taskbar auto-hides, the island docks at the bottom."));}
                             if taskbar {
+                                settings_control_row_right(ui,crate::tr!("任务栏位置", "Taskbar Spot"),|ui|{
+                                    let spots=crate::model::TaskbarSpot::ALL.map(|spot|(spot,spot.label()));
+                                    settings_segmented(ui,&mut self.settings.taskbar_spot,&spots,64.0);
+                                });
                                 settings_control_row_right(ui,crate::tr!("样式", "Style"),|ui|{
                                     settings_segmented(ui,&mut self.settings.taskbar_pill,&[(false,crate::tr!("嵌入", "Embedded")),(true,crate::tr!("胶囊", "Pill"))],64.0);
                                 });
