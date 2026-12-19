@@ -57,6 +57,16 @@ pub(crate) struct Alert {
     pub unread: Option<crate::app::Unread>,
 }
 impl Alert {
+    pub(crate) fn can_chime(&self) -> bool {
+        match self.source {
+            AlertSource::Internal => matches!(self.title.as_str(),
+                "喝水时间到了" | crate::app::SIT_TITLE | "专注计时" | "待办到时间了" | "会议提醒" | "新邮件"),
+            AlertSource::MailCode(..) => true,
+            #[cfg(windows)]
+            AlertSource::Plugin { .. } => true,
+            _ => false,
+        }
+    }
     pub(crate) fn health(&self)->Option<HealthReminder> {
         if self.source!=AlertSource::Internal{return None;}
         HealthReminder::ALL.into_iter().find(|kind|self.title==kind.title())
@@ -761,7 +771,8 @@ impl App {
         self.message_light.skip(self.t);
         self.notification_bell_at=self.t;self.notification_bell_until=self.t+4.5;
     }
-    pub(crate) fn tick_alerts(&mut self) {
+    /// 仅在队列中的下一条提醒第一次展示时返回 true。
+    pub(crate) fn tick_alerts(&mut self) -> bool {
         self.pending_messengers.retain(|u|u.source.enabled(&self.settings) && (u.source.adapter().capture!=crate::messenger::Capture::SystemToast
             || self.notification_apps.items.iter().any(|(key,_,on)|key==u.source.adapter().notification_id && *on)));
         let allowed=|a:&Alert|match &a.source {
@@ -794,8 +805,10 @@ impl App {
             if let Some(mut a) = self.alerts.pop_front() {
                 a.at = self.t;
                 self.notice = Some(a);
+                return true;
             }
         }
+        false
     }
     fn notice_button_clicked(&mut self,c:&Card,x:f32,y:f32,w:f32,text:&str,id:&str)->bool {
         let clicked=notice_button(c,x,y,w,text,id);
@@ -2270,7 +2283,7 @@ pub(crate) fn settings_search_items(tab: usize) -> &'static [(Target, SettingsTe
         ],
         6 => &[
             (Target::EnableAlerts, ("提醒总开关", "Enable Alerts"), ("通知", "Notification alerts")),
-            (Target::Delivery, ("提醒方式", "Delivery"), ("提示音|系统通知 + 声音", "Sound|Windows + Sound")),
+            (Target::Delivery, ("提醒方式", "Delivery"), ("播放提示音|系统通知 + 声音", "Play Sound|Windows + Sound")),
             (Target::SystemStatus, ("系统状态", "System Status"), ("音量提示|音量", "Volume alerts|Volume")),
             (Target::InputLanguage, ("输入法切换提示", "Input Language Alerts"), NO_SEARCH_ALIAS),
             (Target::BluetoothConnections, ("蓝牙设备连接", "Bluetooth Connections"), NO_SEARCH_ALIAS),
@@ -4205,14 +4218,17 @@ impl App {
                         settings_label(ui,crate::tr!("提醒", "Alerts"));
                         settings_card(ui,|ui|{
                             settings_search_focus::row(ui, Target::EnableAlerts, |ui| setting_row(ui,crate::tr!("提醒总开关", "Enable Alerts"),crate::tr!("关闭后饮水、专注、待办及聊天软件提醒都不显示", "Show alerts for hydration, focus, tasks, and chat apps"),&mut self.settings.notifications));
-                            // 提醒方式由系统通知和提示音两个设置共同决定。
                             ui.separator();
                             ui.add_enabled_ui(self.settings.notifications,|ui|{
-                                let mut mode:u8=if !self.settings.system_notify{0}else if self.settings.sound{2}else{1};
-                                settings_search_focus::row(ui, Target::Delivery, |ui| settings_control_row_right(ui,crate::tr!("提醒方式", "Delivery"),|ui|{settings_segmented(ui,&mut mode,&[(0,crate::tr!("仅岛上", "Island Only")),(1,crate::tr!("加系统通知", "Add Windows")),(2,crate::tr!("系统通知 + 声音", "Windows + Sound"))],96.0);}));
-                                settings_hint(ui,[crate::tr!("只在岛上提醒，不发送 Windows 系统通知", "Show alerts on the island only"),crate::tr!("同时在 Windows 通知中心留下记录，不响铃", "Also send silent alerts to Windows Notification Center"),crate::tr!("同时发送 Windows 系统通知并播放提示音", "Also send Windows notifications and play a sound")][mode as usize]);
-                                self.settings.system_notify=mode>0;
-                                self.settings.sound=mode==2;
+                                settings_search_focus::row(ui, Target::Delivery, |ui| settings_control_row_right(ui,crate::tr!("提醒方式", "Delivery"),|ui|{
+                                    settings_segmented(ui,&mut self.settings.system_notify,&[(false,crate::tr!("仅岛上", "Island Only")),(true,crate::tr!("加系统通知", "Add Windows"))],96.0);
+                                }));
+                                let hint=if self.settings.system_notify {
+                                    crate::tr!("发送 Windows 系统通知时播放声音", "Play a sound with Windows notifications")
+                                } else {
+                                    crate::tr!("健康、专注、待办、会议、邮件和插件提醒只响一声，不发系统通知", "Chime for reminders, mail and plugins without a Windows notification")
+                                };
+                                setting_row(ui,crate::tr!("播放提示音", "Play Sound"),hint,&mut self.settings.sound);
                                 ui.separator();
                                 setting_row(ui,crate::tr!("消息亮光", "Message Light"),crate::tr!("来消息时，一束光沿岛的轮廓滑过一次", "A light sweeps once around the island when a message arrives"),&mut self.settings.message_light);
                             });

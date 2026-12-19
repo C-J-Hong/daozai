@@ -255,6 +255,7 @@ pub enum Cmd {
     Reveal(PathBuf),
     Copy(String),
     Notify(String, String, NotificationSound),
+    PlayReminderSound,
     RequestNotifications,
     RequestQqNotifications,
     DisconnectNotifications,
@@ -3241,7 +3242,17 @@ impl App {
         if self.plugins.watch_files_enabled() { ctx.request_repaint_after(std::time::Duration::from_millis(200)); }
         self.sync_device(env);
         self.update_mail_code_alerts(env);
-        self.tick_alerts();
+        if self.tick_alerts() && self.settings.notifications && !env.screen_locked && !env.fullscreen_hidden {
+            if let Some(alert) = &self.notice {
+                if self.settings.sound && !self.settings.system_notify && alert.can_chime() {
+                    self.pending.push(Cmd::PlayReminderSound);
+                }
+                // 展开时没有横幅，健康提醒沿用面板内提示，不暂停其他通知的计时。
+                if self.open && alert.health().is_some() {
+                    self.say(Self::notification_title(&alert.title).to_owned());
+                }
+            }
+        }
         let light_allowed=self.settings.message_light && !self.open && !env.fullscreen_hidden && !env.screen_locked;
         let arrival=self.message_light.observe(self.notice.as_ref(),self.t,light_allowed);
         if !self.settings.message_light || env.fullscreen_hidden || env.screen_locked {self.message_light.stop();}
