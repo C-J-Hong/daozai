@@ -6259,7 +6259,7 @@ impl App {
     /// 媒体进度在两次 SMTC 刷新之间按时间外推，进度条才会连续走动。
     fn update_media(&mut self, env: &Env, ctx: &egui::Context) {
         let m = &env.media;
-        if !self.module_on(MUSIC_PAGE) || !m.is_music() {
+        if !self.module_on(MUSIC_PAGE) || !(m.is_music() || self.settings.browser_audio && m.browser_audio()) {
             self.music_seek_ui=None;
             self.music_restart_at=None;
             self.music_volume_ui=None;

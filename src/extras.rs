@@ -2251,6 +2251,7 @@ pub(crate) fn settings_search_items(tab: usize) -> &'static [(Target, SettingsTe
             (Target::IslandLyrics, ISLAND_LYRICS_LABEL, NO_SEARCH_ALIAS),
             (Target::ExpandedLyrics, EXPANDED_LYRICS_LABEL, NO_SEARCH_ALIAS),
             (Target::LyricsOffset, LYRICS_OFFSET_LABEL, ("歌词|歌词延迟|歌词偏移|歌词不同步", "Lyrics|Lyrics delay|Lyrics offset|Lyrics out of sync")),
+            (Target::BrowserAudio, ("浏览器媒体", "Browser media"), ("网页播放|网页音乐|浏览器音乐","Web audio|Browser music")),
         ],
         2 => &[
             (Target::FocusTime, ("专注", "Focus"), ("番茄钟|番茄", "Pomodoro")),
@@ -4148,6 +4149,12 @@ impl App {
                                     if setting_number(ui,settings_text(LYRICS_OFFSET_LABEL),&mut advance,-5.0,5.0,crate::tr!(" 秒", " sec"),0.1){self.settings.lyric_delay_ms=(-advance*1000.0).round()as i32;}
                                     settings_hint(ui,crate::tr!("歌词和歌声对不上时调整：正数提前，负数延后；默认提前 0.35 秒。", "Use positive values to show lyrics sooner and negative values to delay them. Default: 0.35 seconds sooner."));
                                 });
+                            });
+                            settings_card(ui,|ui|{
+                                settings_search_focus::row(ui,Target::BrowserAudio,|ui|setting_row(ui,
+                                    crate::tr!("浏览器媒体","Browser media"),
+                                    crate::tr!("在音乐页控制浏览器标为音乐的内容。只有标题时不查询歌词。","Control browser sessions marked as music. Titles alone are never used for lyrics."),
+                                    &mut self.settings.browser_audio));
                             });
                             self.music_launcher.settings(ui,&mut self.settings,&mut self.music_picker);
                         });

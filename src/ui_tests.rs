@@ -3088,6 +3088,36 @@ fn settings_opening_restores_focus_once_without_becoming_topmost() {
 }
 
 #[test]
+fn web_audio_opt_in_enables_controls_without_sending_incomplete_titles_to_lyrics() {
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.app.settings.island_lyrics=true;
+    h.app.show_lyrics=true;
+    h.media=crate::smtc::NowPlaying{title:"网页试听".into(),source:"MSEdge".into(),duration:158.,playing:true,
+        playback_type:crate::smtc::MediaKind::Music,..Default::default()};
+    h.frame(vec![]);
+    assert!(h.app.media.title.is_empty());
+    h.app.settings.browser_audio=true;
+    h.app.show_page(0);
+    h.hover(H::local(187.,65.),1.);
+    assert_eq!(h.app.media.title,"网页试听");
+    assert!(h.app.ly.key.is_empty() && h.app.ly.error.is_none());
+    for (x,op) in [(162.,crate::smtc::Transport::Prev),(210.5,crate::smtc::Transport::Toggle),(258.,crate::smtc::Transport::Next)] {
+        h.click(H::local(x,118.));
+        assert!(h.cmds.contains(&crate::app::Cmd::Media(op)));
+    }
+    h.app.settings.save();
+    assert!(crate::model::Settings::load().browser_audio);
+    h.media.playback_type=crate::smtc::MediaKind::Video;
+    h.frame(vec![]);
+    assert!(h.app.media.title.is_empty());
+    h.media.playback_type=crate::smtc::MediaKind::Music;
+    h.app.settings.browser_audio=false;
+    h.frame(vec![]);
+    assert!(h.app.media.title.is_empty());
+}
+
+#[test]
 fn web_video_is_hidden_without_changing_music_preferences(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     let mut h=H::new();

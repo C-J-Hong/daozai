@@ -108,7 +108,8 @@ impl App {
             }
             return;
         }
-        let with_lyrics=self.show_lyrics;
+        let song=np.is_music();
+        let with_lyrics=self.show_lyrics && song;
         let glassy=self.glassy();
         let glass_gpu=c.live && self.glass_controls_ready();
         let ctx=c.ui.ctx().clone();
@@ -134,7 +135,8 @@ impl App {
         let text_width=if with_lyrics {123.0}else{220.0};
         let title_size=if with_lyrics {12.0}else{14.0};
         c.text(text_x,if with_lyrics {41.0}else{53.0},&c.fit(&np.title,title_size,W::Bold,text_width),title_size,W::Bold,theme::WHITE,H::Left);
-        c.text(text_x,if with_lyrics {57.0}else{67.0},&c.fit(&np.artist,size::BODY,W::Regular,text_width),size::BODY,W::Regular,theme::GRAY,H::Left);
+        let subtitle=if song {np.artist.as_str()} else {crate::tr!("浏览器媒体","Browser media")};
+        c.text(text_x,if with_lyrics {57.0}else{67.0},&c.fit(subtitle,size::BODY,W::Regular,text_width),size::BODY,W::Regular,theme::GRAY,H::Left);
         if with_lyrics {self.draw_music_lyrics(c);}
 
         let tc=theme::WHITE;
@@ -217,8 +219,11 @@ impl App {
             }
             (response,card)
         };
-        let (lyrics_button,lyrics_card)=btn(74.0,26.0,"m-lyr",true,#[cfg(all(windows, feature = "sdk-material"))] ControlRole::Lyric);
-        lyrics_card.text(74.0,y+5.0,crate::tr!("词", "Lyrics"),14.0,W::Semibold,if self.show_lyrics {theme::WHITE}else{theme::GRAY},H::Center);
+        let lyrics_button=song.then(||{
+            let (response,card)=btn(74.0,26.0,"m-lyr",true,#[cfg(all(windows, feature = "sdk-material"))] ControlRole::Lyric);
+            card.text(74.0,y+5.0,crate::tr!("词", "Lyrics"),14.0,W::Semibold,if self.show_lyrics {theme::WHITE}else{theme::GRAY},H::Center);
+            response
+        });
         let (previous,previous_card)=btn(162.0,30.0,"m-prev",true,#[cfg(all(windows, feature = "sdk-material"))] ControlRole::Prev);
         paint::skip(&previous_card,162.0,y,-1.0,ic);
         let (play,play_card)=btn(210.5,30.0,"m-play",true,#[cfg(all(windows, feature = "sdk-material"))] ControlRole::Play);
@@ -242,6 +247,7 @@ impl App {
         if previous.clicked() {self.music_restart_at=Some(self.t);self.music_seek_ui=None;cmds.push(Cmd::Media(Transport::Prev));}
         if play.clicked() {cmds.push(Cmd::Media(Transport::Toggle));}
         if next.clicked() {self.music_restart_at=Some(self.t);self.music_seek_ui=None;cmds.push(Cmd::Media(Transport::Next));}
+        let Some(lyrics_button)=lyrics_button else {return;};
         if lyrics_button.on_hover_text(if self.show_lyrics {crate::tr!("隐藏歌词", "Hide lyrics")}else{crate::tr!("显示歌词", "Show lyrics")}).clicked() {
             self.show_lyrics=!self.show_lyrics;
             self.settings.lyrics_enabled=self.show_lyrics;
