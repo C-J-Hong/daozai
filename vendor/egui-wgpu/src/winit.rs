@@ -633,6 +633,24 @@ impl Painter {
         }
     }
 
+    /// 只应用纹理增量，不绘制。用于最小化的窗口：纹理由所有窗口共用，不能跳过。
+    pub fn update_textures(&mut self, textures_delta: &epaint::textures::TexturesDelta) {
+        let Some(render_state) = self.render_state.as_mut() else {
+            return;
+        };
+        let mut renderer = render_state.renderer.write();
+        for (id, image_delta) in &textures_delta.set {
+            renderer.update_texture(&render_state.device, &render_state.queue, *id, image_delta);
+        }
+        if !textures_delta.set.is_empty() {
+            // 提交已排队的上传，避免缓冲积压。
+            render_state.queue.submit([]);
+        }
+        for id in &textures_delta.free {
+            renderer.free_texture(id);
+        }
+    }
+
     /// Returns two things:
     ///
     /// The approximate number of seconds spent on vsync-waiting (if any),

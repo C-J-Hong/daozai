@@ -1,7 +1,7 @@
 //! 自动避让设置与正在运行的应用选择。
 use crate::settings_search_focus::{self, Target};
 use eframe::egui::{self,Color32,Rect,Vec2};
-use crate::{extras::{settings_card,settings_label,setting_row},model::Settings};
+use crate::{extras::{settings_card,settings_hint,settings_label,setting_row},model::Settings};
 use std::sync::mpsc::{self,Receiver};
 
 #[derive(Clone,Debug)]
@@ -100,6 +100,10 @@ impl Picker {
     pub(crate) fn settings(&mut self,ui:&mut egui::Ui,settings:&mut Settings) {
         settings_label(ui,crate::tr!("自动避让", "Auto-avoid apps"));
         settings_card(ui,|ui|{
+            if settings.in_taskbar() {
+                settings_hint(ui,crate::tr!("已停靠在任务栏，岛体不会遮住应用窗口，无需避让。", "Docked in the taskbar, so the island does not cover app windows."));
+                ui.disable();
+            }
             settings_search_focus::row(ui, Target::AutoAvoid, |ui| setting_row(ui,crate::tr!("自动避让", "Auto-avoid apps"),crate::tr!("下列应用遮住岛时，岛会收成细线", "Shrink to a thin line when an app listed below covers the island"),&mut settings.browser_minimal));
             ui.add_enabled_ui(settings.browser_minimal,|ui|{
                 ui.separator();

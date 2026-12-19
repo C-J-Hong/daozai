@@ -10,6 +10,7 @@
 #[path="../spike/mod.rs"]
 pub mod sdk_spike;
 pub mod display_layout;
+pub mod taskbar_lane;
 pub mod clock_zone;
 mod timezones;
 pub mod follow_display;

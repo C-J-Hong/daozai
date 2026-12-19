@@ -2045,9 +2045,10 @@ fn island_drag_frame(h:&mut H,bounds:crate::display_layout::Bounds,ppp:f32,point
 fn island_drag_input(h:&mut H,bounds:crate::display_layout::Bounds,ppp:f32,pointer:Option<Pos2>,button:Option<(bool,Pos2)>)->Rect {
     use crate::{display_layout,side_dock};
     let dock=h.app.settings.dock;
-    let (width,height)=if dock.is_side(){(side_dock::SIDE_W,side_dock::SIDE_H)}else{(WIN_W,WIN_H)};
+    let (width,height)=if dock.is_side(){(side_dock::SIDE_W,side_dock::SIDE_H)}else{(WIN_W,h.app.canvas_height())};
     let offset=h.app.placement_offset();
-    let (x,y)=if dock.is_side(){display_layout::side_origin(bounds,dock,(width,height),side_dock::SIDE_HALF_EXTENT,ppp,offset)}
+    let (x,y)=if let Some((center,height))=h.app.taskbar_placement(){Some((center-(width*ppp/2.0).round() as i32,bounds.bottom-(height*ppp).round() as i32))}
+        else if dock.is_side(){display_layout::side_origin(bounds,dock,(width,height),side_dock::SIDE_HALF_EXTENT,ppp,offset)}
         else{display_layout::horizontal_origin(bounds,dock,ppp,offset)}.unwrap();
     let screen=Rect::from_min_max(Pos2::new((bounds.left-x) as f32/ppp,(bounds.top-y) as f32/ppp),Pos2::new((bounds.right-x) as f32/ppp,(bounds.bottom-y) as f32/ppp));
     let cursor=pointer.map(|p|p+screen.min.to_vec2());
@@ -2131,6 +2132,75 @@ fn issue_quick_keeps_tall_side_panels_inside_the_monitor() {
             for _ in 0..60{island_drag_frame(&mut h,bounds,scale,None,None);}
             assert!(!h.app.open);
             assert!((h.hit.center().y-(y+screen.min.y)).abs()<1.0,"收起后仍停在原先的位置");
+        }
+    }
+}
+
+#[test]
+fn taskbar_dock_rests_in_the_slot_and_opens_above_the_taskbar() {
+    use crate::{display_layout::Bounds,taskbar_lane::Slot};
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let bounds=Bounds{left:0,top:0,right:1920,bottom:1200};
+    let ppp=1.25;
+    let bar=Bounds{top:1140,..bounds};
+    for (left,right,anchor_right) in [(15,620,false),(1301,1469,true)] {
+        for (minimal,shape) in [(false,crate::model::IslandShape::Notch),(false,crate::model::IslandShape::Pill),(true,crate::model::IslandShape::Notch)] {
+            let mut h=H::new();
+            h.app.settings.dock=crate::model::Dock::Bottom;
+            h.app.settings.taskbar=true;
+            h.app.settings.island_shape=shape;
+            h.app.set_minimal(minimal);
+            h.app.set_taskbar_slot(Some(Slot{window:1,bar,left,right,anchor_right,light:false}));
+            h.app.update_taskbar_lane(Some(bounds),ppp);
+            let mut screen=Rect::NOTHING;
+            for _ in 0..90 {screen=island_drag_frame(&mut h,bounds,ppp,None,None);}
+            // 换回屏幕物理坐标检查。
+            let body=|h:&H,screen:Rect|{let r=h.app.last_island.translate(-screen.min.to_vec2());Rect::from_min_max((r.min.to_vec2()*ppp).to_pos2(),(r.max.to_vec2()*ppp).to_pos2())};
+            let rest=body(&h,screen);
+            assert!(rest.top()>=1140.0 && rest.bottom()<=1200.0 && (rest.center().y-1170.0).abs()<1.0,"收起时在任务栏竖直居中：{rest:?}");
+            assert!(rest.left()>=left as f32-1.0 && rest.right()<=right as f32+1.0,"收起时不超出空位：{rest:?}");
+            let gap=if anchor_right{(rest.right()-right as f32).abs()}else{(rest.left()-left as f32).abs()};
+            assert!(gap<1.5,"贴着空位的固定一端：{rest:?}");
+
+            // 停在胶囊两端的边缘也能展开，不在胀大和缩回之间来回。
+            for x in [rest.left()+3.0,rest.right()-3.0] {
+                for _ in 0..60 {island_drag_frame(&mut h,bounds,ppp,Some(Pos2::new(x/ppp,rest.center().y/ppp)),None);}
+                assert!(h.app.open,"停在边缘 {x} 时展开：{rest:?}");
+                for _ in 0..150 {island_drag_frame(&mut h,bounds,ppp,Some(Pos2::new(900.0,200.0)),None);}
+                assert!(!h.app.open);
+            }
+            let pointer=Pos2::new(rest.center().x/ppp,rest.center().y/ppp);
+            let mut last=rest.top();
+            for _ in 0..120 {
+                island_drag_frame(&mut h,bounds,ppp,Some(pointer),None);
+                let now=body(&h,screen).top();
+                assert!((now-last).abs()<90.0,"展开过程不跳变");last=now;
+            }
+            assert!(h.app.open,"光标留在任务栏空位时保持展开");
+            let panel=body(&h,screen);
+            assert!(panel.bottom()<=1140.0 && panel.left()>=0.0 && panel.right()<=1920.0,"面板在任务栏上方且不出屏：{panel:?}");
+            let hit=(h.hit.bottom()-screen.top())*ppp;
+            assert!(hit<=1141.0,"展开后任务栏按钮仍可点击：{hit}");
+            // 从空位移进面板的途中不收起。
+            for step in 0..30 {
+                let y=egui::lerp(rest.center().y..=panel.center().y,step as f32/29.0)/ppp;
+                island_drag_frame(&mut h,bounds,ppp,Some(Pos2::new(pointer.x,y)),None);
+            }
+            assert!(h.app.open);
+            for _ in 0..150 {island_drag_frame(&mut h,bounds,ppp,Some(Pos2::new(900.0,200.0)),None);}
+            let back=body(&h,screen);
+            assert!(!h.app.open && (back.min-rest.min).length()<1.5,"收起后回到原位：{back:?} / {rest:?}");
+
+            h.app.alert("提醒","内容",0,false);
+            for _ in 0..60 {island_drag_frame(&mut h,bounds,ppp,Some(Pos2::new(900.0,200.0)),None);}
+            if h.app.notice.is_some() {
+                let notice=body(&h,screen);
+                assert!(notice.bottom()<=1141.0 && notice.left()>=0.0,"横幅停在任务栏上沿：{notice:?}");
+            }
+            // 空位消失后按底部停靠显示。
+            h.app.set_taskbar_slot(None);
+            h.app.update_taskbar_lane(Some(bounds),ppp);
+            assert!(h.app.taskbar_lane.is_none() && h.app.canvas_height()==WIN_H);
         }
     }
 }
