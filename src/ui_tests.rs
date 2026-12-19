@@ -5572,6 +5572,24 @@ fn page_visibility_is_saved_and_sets_the_starting_page() {
 }
 
 #[test]
+fn battery_percentage_remains_visible_on_ac_power() {
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    for expanded in [false,true] {
+        let mut h=H::new();
+        h.app.settings.pet=false;
+        h.app.settings.show_battery=true;
+        h.power=(Some(73),true);
+        if expanded { h.hover(Pos2::new(WIN_W/2.0,12.0),1.0); } else { h.frame(vec![]); }
+        for value in [73,100] {
+            h.power=(Some(value),true);
+            h.frame(vec![]);
+            assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()==value.to_string())),
+                "接电时也应能看见 {value}，展开={expanded}");
+        }
+    }
+}
+
+#[test]
 fn battery_module_hides_power_in_collapsed_and_expanded_headers() {
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     for expanded in [false,true] {
