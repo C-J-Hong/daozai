@@ -2788,6 +2788,8 @@ impl App {
             && !self.browser_minimal_active && !self.follow.minimal()
     }
     pub(crate) fn compact_notices(&self)->bool {
+        // 任务栏里没有放小图标的余地，提示统一在任务栏上方弹出。
+        if self.taskbar_lane.is_some() {return false;}
         #[cfg(windows)]
         if self.notice.as_ref().is_some_and(|a| matches!(a.source, crate::extras::AlertSource::Plugin { .. })) {
             return false;
@@ -2888,7 +2890,10 @@ impl App {
         self.island_lyric_layout=Some(galley);
     }
 
-    pub(crate) fn effective_minimal(&self)->bool {self.settings.minimal || self.browser_minimal_active || self.follow.minimal()}
+    pub(crate) fn effective_minimal(&self)->bool {
+        // 落进任务栏后不遮挡内容，不需要收成细条。
+        self.follow.minimal() || self.taskbar_lane.is_none() && (self.settings.minimal || self.browser_minimal_active)
+    }
 
     pub fn follows_cursor(&self)->bool {self.settings.display_id==crate::follow_display::FOLLOW_CURSOR}
 
@@ -3034,6 +3039,12 @@ impl App {
     /// 横幅和展开面板停在任务栏上沿，收起的胶囊落在任务栏中间。
     fn taskbar_raised(&self)->bool {self.open || self.notice.is_some() && !self.compact_notices()}
 
+    /// 内容直接嵌在任务栏里的程度：1 = 不画岛体底色，展开或弹出提示时降到 0。
+    pub(crate) fn taskbar_embed(&self)->f32 {
+        if self.taskbar_lane.is_none() || self.settings.taskbar_pill {return 0.0;}
+        1.0-smoothstep(0.0,0.35,self.taskbar_lift.pos)
+    }
+
     /// 展开后胶囊原来的位置仍算悬停，鼠标从任务栏移向面板时不会收起。这里不接收点击。
     fn taskbar_bridge(&self,win:Rect,panel:Rect)->Option<Rect> {
         let lane=self.taskbar_lane.filter(|_|self.open)?;
@@ -3178,7 +3189,7 @@ impl App {
             let target=if self.effective_skin()==model::Skin::GlassLight {glass::light_tint(env.backdrop,env.glass_blur)}else{glass::glass_tint(env.backdrop,env.glass_blur)};
             self.glass_tint=if self.glass_tint<=0.0 {target}else{anim::approach(self.glass_tint,target,3.0,dt)};
         }
-        let browser_minimal=self.settings.browser_minimal && self.browser_at_top;
+        let browser_minimal=self.settings.browser_minimal && self.browser_at_top && self.taskbar_lane.is_none();
         if browser_minimal && !self.browser_minimal_active && !self.hold_open {
             self.open=false;
             self.hover_lock=true;
@@ -3733,19 +3744,29 @@ impl App {
             if !self.open || self.page!=0 || self.media.title.is_empty(){self.fluid.set_seek(None,0.0);}
             self.fluid.advance(env.t,dt);
         }
-        let animated_surface = !self.glassy() && skin.has_animated_surface()
+        let embed = self.taskbar_embed();
+        let mut body_painter = painter.clone();
+        if embed > 0.0 {
+            body_painter.multiply_opacity(1.0 - embed);
+            // 极淡的底：分层画面据此确认岛体已经画好，鼠标也不会从字缝漏到任务栏。
+            painter.rect_filled(body, radius, Color32::from_black_alpha(3));
+            let hover = ctx.animate_bool_with_time(egui::Id::new("taskbar-hover"), inside && !self.open, 0.12) * embed;
+            let highlight = if self.taskbar_slot.is_some_and(|slot| slot.light) { Color32::from_white_alpha(150) } else { Color32::from_white_alpha(20) };
+            painter.rect_filled(body, 5.0, paint::alpha(highlight, hover));
+        }
+        let animated_surface = !self.glassy() && skin.has_animated_surface() && embed < 0.99
             && !minimal_pill && body.width() >= 12.0 && body.height() >= 12.0;
         let surface_motion = animated_surface && !env.screen_locked && !env.fullscreen_hidden
             && bar::animations_enabled();
-        let _body_slot = (!self.glassy()).then(|| self.paint_body(&painter, body, flare, flare_h, radius, feather));
+        let _body_slot = (!self.glassy()).then(|| self.paint_body(&body_painter, body, flare, flare_h, radius, feather));
         if animated_surface {
             let brightness = lerp(if inside { 1.0 } else { 0.78 }, 0.64, pc);
-            crate::animated_skin::draw(&painter, body, radius, (!pill).then_some((dock, flare, flare_h)),
+            crate::animated_skin::draw(&body_painter, body, radius, (!pill).then_some((dock, flare, flare_h)),
                 skin, if surface_motion { self.t } else { 0.0 }, brightness, feather);
         }
         #[cfg(all(windows, feature = "sdk-material"))]
         // 材质由 GPU 回调绘制，不受 multiply_opacity 影响，换屏淡出淡入时和毛玻璃底板一起撤下。
-        let material_layer = (env.material_active && alpha >= 0.5).then(|| {
+        let material_layer = (env.material_active && alpha >= 0.5 && embed < 0.5).then(|| {
             let radius=if pill {radius.min(body.width().min(body.height())*0.5)} else {radius};
             let notch=(!pill).then_some((flare,flare_h));
             let fallback = if self.glassy() {
@@ -3780,7 +3801,7 @@ impl App {
             let length=lerp(6.0,20.0,strength)*(1.0-0.45*arrival);
             painter.line_segment([center-along*length,center+along*length],egui::Stroke::new(2.5,Color32::from_white_alpha((210.0*strength) as u8)));
         }
-        let message_light=self.message_light.active(self.t);
+        let message_light=embed<0.5 && self.message_light.active(self.t);
         if message_light {
             let form=crate::message_light::Form{rect:body,dock,radius,shoulder:(!pill).then_some((flare,flare_h))};
             let light_skin=self.island_palette().is_some_and(|palette|palette.paper.iter().all(|&c|c>200));
@@ -3790,7 +3811,7 @@ impl App {
         }
         let center_guide=self.paint_center_rim(&painter, body, panel, flare, flare_h, radius, env.screen);
         #[cfg(all(windows, feature = "sdk-js"))]
-        if !env.fullscreen_hidden && !env.screen_locked && self.plugins.christmas_effects().1 {
+        if embed < 0.5 && !env.fullscreen_hidden && !env.screen_locked && self.plugins.christmas_effects().1 {
             let outline = (!pill && !minimal_pill).then(|| shape::outline_docked(body, dock, flare, flare_h, radius));
             crate::christmas_desktop::paint_island(&painter, body, outline.as_deref(), radius);
         }
@@ -3810,7 +3831,7 @@ impl App {
         let restoring_lyrics=!self.open&&self.notice.is_none()&&self.island_lyrics_active()&&self.hud_notice.as_ref().is_some_and(|a|a.meeting.is_some()||a.source!=crate::extras::AlertSource::Internal);
         let fading_hud=!self.compact_notices()&&!self.open&&self.hud_notice.as_ref().is_some_and(|a|a.is_hud())&&(banner||self.hud_alpha>0.003);
         if fading_hud {
-            let from=self.resident.target.width;let to=HUD_W+self.pet_space();
+            let from=if self.taskbar_lane.is_some() && self.island_lyrics_active() {self.lyric_bar_width()}else{self.resident.target.width};let to=HUD_W+self.pet_space();
             let width_progress=if (to-from).abs()<1.0 {if banner{1.0}else{0.0}}else{((self.w.pos-from)/(to-from)).clamp(0.0,1.0)};
             let (opacity,header_opacity)=if banner {(self.hud_alpha*smoothstep(0.45,0.85,width_progress),1.0-smoothstep(0.05,0.40,width_progress))}
                 else {(self.hud_alpha*smoothstep(0.20,0.60,width_progress),1.0-smoothstep(0.05,0.25,width_progress))};
@@ -4137,7 +4158,7 @@ impl App {
             // 换屏淡出、淡入时细线随不透明度消失，系统模糊底板不能单独留在原处。
             glass: glass_region.filter(|_| alpha >= 0.5),
             handoff_hidden: env.opaque_surface && alpha < 0.5,
-            blur: glass_skin && self.settings.glass_blur,
+            blur: glass_skin && self.settings.glass_blur && embed < 0.5,
             #[cfg(all(windows, feature = "sdk-material"))]
             material_layer,
             resident_clip,
@@ -4530,6 +4551,10 @@ impl App {
     }
 
     pub(crate) fn island_palette(&self)->Option<crate::skin_paint::Palette> {
+        // 没有岛体底色时，文字按任务栏的深浅取色。
+        if self.taskbar_embed()>0.5 {
+            return Some(if self.taskbar_slot.is_some_and(|slot|slot.light) {crate::skin_paint::TASKBAR_LIGHT}else{crate::skin_paint::GLASS_DARK});
+        }
         #[cfg(all(windows, feature = "sdk-material"))]
         if self.glassy() {
             return Some(if self.material_appearance.light { crate::skin_paint::GLASS_LIGHT_READABLE } else { crate::skin_paint::GLASS_DARK });

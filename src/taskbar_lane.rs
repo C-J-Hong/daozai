@@ -23,6 +23,8 @@ pub struct Slot {
     pub right: i32,
     /// 靠右端对齐（贴着托盘）；否则靠左端对齐。
     pub anchor_right: bool,
+    /// 任务栏是浅色。
+    pub light: bool,
 }
 
 impl Slot {
@@ -77,7 +79,7 @@ fn free_slot(window: isize, bar: Bounds, occupied: &[(i32, i32)], scale: f32, pr
     for (left, right) in occupied.into_iter().chain([(bar.right, bar.right)]) {
         if left > from {
             let slot = Slot {
-                window, bar, anchor_right: from != bar.left,
+                window, bar, light: false, anchor_right: from != bar.left,
                 left: from + px(if from == bar.left { EDGE_GAP } else { BUTTON_GAP }),
                 right: left - px(if left == bar.right { EDGE_GAP } else { BUTTON_GAP }),
             };
@@ -160,9 +162,11 @@ mod watch {
                     let previous = *shared.slot.lock().unwrap_or_else(|e| e.into_inner());
                     if tick % SCAN_TICKS == 0 || last_target != Some(target) {
                         last_target = Some(target);
-                        let slot = scan(ui, target, previous);
-                        failures = if slot.is_some() { 0 } else { failures + 1 };
-                        // 资源管理器偶尔答复不及时，连续三次读不到才放弃原位置。
+                        let read = scan(ui, target, previous);
+                        let slot = match read { Scan::Read(slot) => slot, _ => None };
+                        failures = if slot.is_some() || matches!(read, Scan::Unreadable) { 0 } else { failures + 1 };
+                        // 右键菜单、开始菜单打开时按钮可能读不到，任务栏还在就留在原位。
+                        // 任务栏消失或确实没有空位，连续三次才放弃。
                         if slot != previous && (slot.is_some() || failures >= 3) {
                             *shared.slot.lock().unwrap_or_else(|e| e.into_inner()) = slot;
                             wake();
@@ -208,27 +212,41 @@ mod watch {
         None
     }
 
-    unsafe fn scan(ui: &IUIAutomation, target: Target, previous: Option<Slot>) -> Option<Slot> {
-        let (hwnd, bar) = find_bar(target)?;
-        let mut occupied = buttons(ui, hwnd).ok()?;
-        if occupied.is_empty() { return None; }
+    /// 一次扫描的结果。
+    #[derive(Clone, Copy, Debug)]
+    enum Scan { Missing, Unreadable, Read(Option<Slot>) }
+
+    /// 系统（含任务栏）是否用浅色。
+    unsafe fn light_taskbar() -> bool {
+        use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+        let (mut value, mut size) = (0u32, 4u32);
+        RegGetValueW(HKEY_CURRENT_USER, w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+            w!("SystemUsesLightTheme"), RRF_RT_REG_DWORD, None, Some((&mut value as *mut u32).cast()), Some(&mut size)).is_ok() && value != 0
+    }
+
+    unsafe fn scan(ui: &IUIAutomation, target: Target, previous: Option<Slot>) -> Scan {
+        let Some((hwnd, bar)) = find_bar(target) else { return Scan::Missing };
+        let Ok(mut occupied) = buttons(ui, hwnd, bar) else { return Scan::Unreadable };
+        if occupied.is_empty() { return Scan::Unreadable; }
         if let Some(tray) = FindWindowExW(hwnd, None, w!("TrayNotifyWnd"), PCWSTR::null()).ok().and_then(|tray| window_bounds(tray)) {
             occupied.push((tray.left, tray.right));
         }
         occupied.extend(foreign_children(hwnd));
-        free_slot(hwnd.0 as isize, bar, &occupied, target.scale, previous)
+        let light = light_taskbar();
+        Scan::Read(free_slot(hwnd.0 as isize, bar, &occupied, target.scale, previous).map(|slot| Slot { light, ..slot }))
     }
 
-    unsafe fn buttons(ui: &IUIAutomation, bar: HWND) -> windows::core::Result<Vec<(i32, i32)>> {
+    unsafe fn buttons(ui: &IUIAutomation, hwnd: HWND, bar: Bounds) -> windows::core::Result<Vec<(i32, i32)>> {
         // 一次取回全部位置，避免逐个按钮跨进程查询。
         let cache = ui.CreateCacheRequest()?;
         cache.AddProperty(UIA_BoundingRectanglePropertyId)?;
         let button = ui.CreatePropertyCondition(UIA_ControlTypePropertyId, &windows::core::VARIANT::from(UIA_ButtonControlTypeId.0 as i32))?;
-        let items = ui.ElementFromHandle(bar)?.FindAllBuildCache(TreeScope_Descendants, &button, &cache)?;
+        let items = ui.ElementFromHandle(hwnd)?.FindAllBuildCache(TreeScope_Descendants, &button, &cache)?;
         let mut found = Vec::new();
         for index in 0..items.Length()? {
             let rect = items.GetElement(index)?.CachedBoundingRectangle()?;
-            if rect.right > rect.left && rect.bottom > rect.top { found.push((rect.left, rect.right)); }
+            // 弹出的菜单和预览也挂在任务栏下面，只算任务栏范围内的按钮。
+            if rect.right > rect.left && rect.top >= bar.top - 2 && rect.bottom <= bar.bottom + 2 && rect.bottom > rect.top { found.push((rect.left, rect.right)); }
         }
         Ok(found)
     }
@@ -259,7 +277,7 @@ mod watch {
             for display in crate::display_layout::connected() {
                 let target = Target { screen: display.bounds, work: display.work, scale: display.scale(1.0), island: 0 };
                 let Some((hwnd, bar)) = find_bar(target) else { println!("{}：没有底部任务栏", display.label); continue };
-                println!("{} {bar:?} 按钮 {:?} 外来 {:?}", display.label, buttons(&ui, hwnd), foreign_children(hwnd));
+                println!("{} {bar:?} 按钮 {:?} 外来 {:?}", display.label, buttons(&ui, hwnd, bar), foreign_children(hwnd));
                 let start = std::time::Instant::now();
                 for _ in 0..20 { scan(&ui, target, None); }
                 println!("空位 {:?}，单次扫描 {:?}", scan(&ui, target, None), start.elapsed() / 20);
@@ -324,7 +342,7 @@ mod tests {
     #[test]
     fn lane_keeps_the_panel_on_screen_and_the_pill_at_its_anchor() {
         let screen = Bounds { top: 0, ..BAR };
-        let slot = Slot { window: 1, bar: BAR, left: 15, right: 620, anchor_right: false };
+        let slot = Slot { window: 1, bar: BAR, left: 15, right: 620, anchor_right: false, light: false };
         let lane = Lane::new(&slot, screen, 1.25).unwrap();
         assert_eq!((lane.center, lane.height), (300, 48.0));
         let left = lane.center as f32 + (lane.body_center(100.0) - 50.0) * 1.25;

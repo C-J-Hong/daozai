@@ -2150,7 +2150,7 @@ fn taskbar_dock_rests_in_the_slot_and_opens_above_the_taskbar() {
             h.app.settings.taskbar=true;
             h.app.settings.island_shape=shape;
             h.app.set_minimal(minimal);
-            h.app.set_taskbar_slot(Some(Slot{window:1,bar,left,right,anchor_right}));
+            h.app.set_taskbar_slot(Some(Slot{window:1,bar,left,right,anchor_right,light:false}));
             h.app.update_taskbar_lane(Some(bounds),ppp);
             let mut screen=Rect::NOTHING;
             for _ in 0..90 {screen=island_drag_frame(&mut h,bounds,ppp,None,None);}

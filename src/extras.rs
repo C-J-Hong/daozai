@@ -3956,10 +3956,11 @@ impl App {
                             #[cfg(feature="sdk-js")]
                             self.plugins.appearance_picker(ui,crate::sdk_spike::local::appearance_assets::Kind::Icon,None);
                             ui.separator();
+                            let taskbar=self.settings.in_taskbar();
                             let shapes:Vec<(model::IslandShape,&str)>=model::IslandShape::ALL.iter().map(|s|(*s,s.label())).collect();
                             settings_search_focus::row(ui, Target::IslandShape, |ui| {
-                                settings_control_row_right(ui,crate::tr!("形状", "Shape"),|ui|{settings_segmented(ui,&mut self.settings.island_shape,&shapes,64.0);});
-                                settings_hint(ui,self.settings.island_shape.description());
+                                ui.add_enabled_ui(!taskbar,|ui|{settings_control_row_right(ui,crate::tr!("形状", "Shape"),|ui|{settings_segmented(ui,&mut self.settings.island_shape,&shapes,64.0);});});
+                                settings_hint(ui,if taskbar {crate::tr!("已停靠在任务栏，形状、极简和像素偏移不生效。换到其他停靠位置后恢复。", "Docked in the taskbar, so shape, minimal mode, and pixel shift have no effect. They return when you change the dock.")}else{self.settings.island_shape.description()});
                             });
                             ui.separator();
                             settings_search_focus::row(ui, Target::IslandSize, |ui| {
@@ -3976,8 +3977,9 @@ impl App {
                         });
                         settings_label(ui,crate::tr!("岛体显示", "Island Display"));
                         settings_card(ui,|ui|{
+                            let taskbar=self.settings.in_taskbar();
                             let mut minimal=self.settings.minimal;
-                            settings_search_focus::row(ui, Target::Minimal, |ui| setting_row(ui,crate::tr!("极简刘海", "Minimal Mode"),crate::tr!("收起时显示一条细线", "Show a thin line when collapsed"),&mut minimal));
+                            ui.add_enabled_ui(!taskbar,|ui|{settings_search_focus::row(ui, Target::Minimal, |ui| setting_row(ui,crate::tr!("极简刘海", "Minimal Mode"),crate::tr!("收起时显示一条细线", "Show a thin line when collapsed"),&mut minimal));});
                             if minimal!=self.settings.minimal {self.set_minimal(minimal);}
                             ui.separator();
                             let mut pet=self.settings.pet;
@@ -3993,7 +3995,7 @@ impl App {
                                 }
                             }
                             settings_advanced(ui,"settings-appearance-advanced",|ui|{
-                                setting_row(ui,crate::tr!("OLED 像素偏移", "OLED Pixel Shift"),crate::tr!("防止 OLED 屏幕烧屏：收起静止时让岛体缓慢移动几个像素，不改动你保存的位置", "Move the collapsed island a few pixels to reduce OLED burn-in. Your saved position is preserved."),&mut self.settings.oled_shift);
+                                ui.add_enabled_ui(!taskbar,|ui|{setting_row(ui,crate::tr!("OLED 像素偏移", "OLED Pixel Shift"),crate::tr!("防止 OLED 屏幕烧屏：收起静止时让岛体缓慢移动几个像素，不改动你保存的位置", "Move the collapsed island a few pixels to reduce OLED burn-in. Your saved position is preserved."),&mut self.settings.oled_shift);});
                             });
                         });
                     }
@@ -4030,6 +4032,13 @@ impl App {
                             if self.settings.dock.is_side() {settings_hint(ui,crate::tr!("左右停靠时竖向排列；吉祥物和岛上歌词在顶部或底部停靠时显示。", "Side docking uses a vertical layout. Dock at the top or bottom for the mascot and lyrics."));}
                             let taskbar=self.settings.in_taskbar();
                             if taskbar {settings_hint(ui,crate::tr!("收起时放进任务栏的空位，展开后停在任务栏上方。位置按空位自动选择；任务栏放不下或设为自动隐藏时，按底部停靠显示。", "Sits in a free area of the taskbar and opens above it. The spot is chosen automatically. If there is no room or the taskbar auto-hides, the island docks at the bottom."));}
+                            if taskbar {
+                                settings_control_row_right(ui,crate::tr!("样式", "Style"),|ui|{
+                                    settings_segmented(ui,&mut self.settings.taskbar_pill,&[(false,crate::tr!("嵌入", "Embedded")),(true,crate::tr!("胶囊", "Pill"))],64.0);
+                                });
+                                settings_hint(ui,if self.settings.taskbar_pill {crate::tr!("保留岛体的胶囊外形和皮肤底色。", "Keeps the pill outline and skin background.")}
+                                    else {crate::tr!("收起时不画岛体，内容直接显示在任务栏上，文字随任务栏深浅变化。展开后使用所选皮肤。", "Shows content directly on the taskbar with no island background. Text follows the taskbar's light or dark color. The expanded panel uses your skin.")});
+                            }
                             let side=self.settings.dock.is_side();
                             settings_search_focus::row(ui, if side { Target::VerticalPosition } else { Target::HorizontalPosition }, |ui| settings_control_row(ui,settings_text(if side { VERTICAL_POSITION_LABEL } else { HORIZONTAL_POSITION_LABEL }),56.0,|ui|{
                                 ui.horizontal_wrapped(|ui|{
@@ -4050,8 +4059,8 @@ impl App {
                             let position=match offset {0=>crate::tr!("居中", "Centered").to_string(),o if o<0=>format!("{less} {}%",-o),o=>format!("{more} {o}%")};
                             if !taskbar {settings_hint(ui,&crate::tr!("当前：{position}。也可以展开后按住日期时间直接拖动。", "Position: {position}. Drag the date and time in the expanded view to move the island.";));}
                             ui.separator();
-                            settings_search_focus::row(ui, Target::TopBar, |ui| setting_row(ui,crate::tr!("顶栏适配", "Top Bar"),crate::tr!("顶部有菜单栏或任务栏时使用", "Use when a menu bar or taskbar is docked at the top"),&mut self.settings.avoid_top_bar));
-                            if self.settings.avoid_top_bar {
+                            ui.add_enabled_ui(!taskbar,|ui|{settings_search_focus::row(ui, Target::TopBar, |ui| setting_row(ui,crate::tr!("顶栏适配", "Top Bar"),crate::tr!("顶部有菜单栏或任务栏时使用", "Use when a menu bar or taskbar is docked at the top"),&mut self.settings.avoid_top_bar));});
+                            if self.settings.avoid_top_bar && !taskbar {
                                 settings_search_focus::row(ui, Target::TopBarPlacement, |ui| settings_control_row_right(ui,settings_text(TOP_BAR_PLACEMENT_LABEL),|ui|{
                                     settings_segmented(ui,&mut self.settings.top_bar_on_top,&[(false,crate::tr!("避开顶栏", "Below Top Bar")),(true,crate::tr!("岛仔置顶", "Above Top Bar"))],90.0);
                                 }));

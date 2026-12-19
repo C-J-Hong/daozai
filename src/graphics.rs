@@ -113,7 +113,12 @@ fn small_memory_blocks(descriptor:eframe::wgpu::DeviceDescriptor<'static>)->efra
 
 /// 兼容渲染优先使用 Direct3D 12，普通启动失败后交给外层尝试 OpenGL。
 fn launch_compatible(options:eframe::NativeOptions,launch:&mut impl FnMut(eframe::NativeOptions)->eframe::Result<()>)->eframe::Result<()> {
-    launch_compatible_with(daozai::renderer::compat_prefers_vulkan(),options,launch)
+    // 玻璃透镜只能用 Direct3D 12。用户选了它就按它启动，以前留下的 Vulkan 偏好只用于其他皮肤。
+    #[cfg(all(windows, feature = "sdk-js", feature = "sdk-material"))]
+    let lens=options.wgpu_options.direct_composition && builtin_lens_selected(&daozai::model::Settings::load());
+    #[cfg(not(all(windows, feature = "sdk-js", feature = "sdk-material")))]
+    let lens=false;
+    launch_compatible_with(daozai::renderer::compat_prefers_vulkan() && !lens,options,launch)
 }
 
 /// `prefer_vulkan`：Direct3D 12 在这台电脑上内存失控过（见 `renderer::request_backend_fallback`），先用 Vulkan。
