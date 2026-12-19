@@ -1126,7 +1126,6 @@ pub struct App {
     pub(crate) music_artwork: Option<(std::sync::Arc<egui::ColorImage>,egui::TextureHandle)>,
 
     forced_open_until:f64,
-    pub(crate) mouse_passthrough_enabled: bool,
     #[cfg(windows)]
     pub island_hotkey_error: bool,
     pub settings_open:bool,
@@ -1438,7 +1437,6 @@ impl App {
             settings_search_focus: None,
             #[cfg(feature="sdk-js")]
             settings_plugin:None,
-            mouse_passthrough_enabled: false,
             #[cfg(windows)]
             island_hotkey_error: false,
             forced_open_until:0.0, settings_open:false, settings_window:std::sync::Arc::new(std::sync::Mutex::new(crate::settings_window::State::load())), displays:Vec::new(), taskbar_slot:None, taskbar_drop:None, taskbar_lane:None, taskbar_lift:Spring::new(0.0,CLOSE.0,1.0), browser_at_top:false, browser_minimal_active:false, follow:Default::default(), cursor_display:None, glass_tint:0.0, fluid:Default::default(), fluid_origin:Pos2::ZERO, fluid_art:None, fluid_title:String::new(), screen:None, horizontal_width:WIN_W, settings_focus_requested:false, settings_tab:0, settings_category:0, messenger_statuses:Default::default(), notification_apps:model::NotificationApps::load(), subpage:None, task_dialog:None,
@@ -2401,7 +2399,7 @@ impl App {
     }
 
     pub fn active_mouse_passthrough_key(&self) -> Option<crate::model::MousePassthroughKey> {
-        self.mouse_passthrough_enabled.then_some(self.settings.mouse_passthrough_key)
+        self.settings.mouse_passthrough_enabled.then_some(self.settings.mouse_passthrough_key)
     }
 
     pub fn open_settings(&mut self){

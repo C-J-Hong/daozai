@@ -3759,7 +3759,7 @@ impl App {
                         settings_card(ui, |ui| {
                             settings_search_focus::row(ui, Target::MouseThrough, |ui| setting_row(ui, crate::tr!("鼠标穿透", "Mouse click-through"),
                                 crate::tr!("开启后，按住下方快捷键再点击，可操作岛仔下方的应用。", "Enable to hold the key below and click through to the app behind Daozai."),
-                                &mut self.mouse_passthrough_enabled));
+                                &mut self.settings.mouse_passthrough_enabled));
                             ui.separator();
                             let key = &mut self.settings.mouse_passthrough_key;
                             settings_search_focus::row(ui, Target::ClickThroughKey, |ui| settings_control_row(ui, crate::tr!("鼠标穿透快捷键", "Click-through key"), 122.0, |ui| {
