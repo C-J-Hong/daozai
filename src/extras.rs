@@ -2226,7 +2226,7 @@ pub(crate) fn settings_search_items(tab: usize) -> &'static [(Target, SettingsTe
             #[cfg(windows)]
             (Target::TrayButton, ("在岛上显示托盘按钮", "Show tray button on the island"), NO_SEARCH_ALIAS),
             #[cfg(windows)]
-            (Target::OpenIsland, ("呼出岛仔", "Open Daozai"), ("快捷键", "Shortcut|Shortcuts")),
+            (Target::OpenIsland, ("呼出岛仔", "Open Daozai"), ("快捷键|临时细线|临时隐藏", "Shortcut|Shortcuts|Toggle strip")),
             #[cfg(windows)]
             (Target::MouseThrough, ("鼠标穿透", "Mouse click-through"), NO_SEARCH_ALIAS),
             #[cfg(windows)]
@@ -2243,7 +2243,7 @@ pub(crate) fn settings_search_items(tab: usize) -> &'static [(Target, SettingsTe
             (Target::FullscreenGame, ("游戏全屏防误触", "Full-Screen Game Protection"), NO_SEARCH_ALIAS),
             (Target::CaptureExclusion, ("在截图和录屏中隐藏岛仔", "Hide Daozai from Screen Capture"),
                 ("截图隐藏|录屏隐藏|隐藏截图|隐藏录屏", "Hide from screenshots|Hide from screen recording")),
-            (Target::ExpandSpeed, ("展开速度", "Expansion speed"), NO_SEARCH_ALIAS),
+            (Target::ExpandSpeed, ("展开速度", "Expansion speed"), ("点击展开|悬停展开|细线呼出范围", "Click to expand|Hover|Strip hover area")),
             (Target::AutoAvoid, ("自动避让", "Auto-avoid apps"), ("避让应用", "Auto avoid|Auto-avoid")),
         ],
         1 => &[
@@ -2283,7 +2283,7 @@ pub(crate) fn settings_search_items(tab: usize) -> &'static [(Target, SettingsTe
         ],
         6 => &[
             (Target::EnableAlerts, ("提醒总开关", "Enable Alerts"), ("通知", "Notification alerts")),
-            (Target::Delivery, ("提醒方式", "Delivery"), ("播放提示音|系统通知 + 声音", "Play Sound|Windows + Sound")),
+            (Target::Delivery, ("提醒方式", "Delivery"), ("提示音|播放提示音|系统通知 + 声音", "Sound|Play Sound|Windows + Sound")),
             (Target::SystemStatus, ("系统状态", "System Status"), ("音量提示|音量", "Volume alerts|Volume")),
             (Target::InputLanguage, ("输入法切换提示", "Input Language Alerts"), NO_SEARCH_ALIAS),
             (Target::BluetoothConnections, ("蓝牙设备连接", "Bluetooth Connections"), NO_SEARCH_ALIAS),
@@ -3740,9 +3740,20 @@ impl App {
                             settings_card(ui, |ui| {
                                 let enabled = self.settings.island_hotkey_enabled;
                                 let mut requested = enabled;
-                                settings_search_focus::row(ui, Target::OpenIsland, |ui| setting_row(ui, crate::tr!("呼出岛仔", "Open Daozai"),
-                                    crate::tr!("鼠标进入岛仔后，移开自动收起。", "After the pointer enters Daozai, moving it away collapses the island."),
-                                    &mut requested));
+                                settings_search_focus::row(ui, Target::OpenIsland, |ui| {
+                                    setting_row(ui, if self.settings.island_hotkey_minimal {crate::tr!("临时细线", "Toggle strip")} else {crate::tr!("呼出岛仔", "Open Daozai")},
+                                        crate::tr!("按一次切换，再按一次恢复。", "Press once to toggle and again to restore."),
+                                        &mut requested);
+                                    settings_control_row_right(ui, crate::tr!("快捷键作用", "Shortcut action"), |ui| {
+                                        settings_segmented(ui, &mut self.settings.island_hotkey_minimal, &[
+                                            (false, crate::tr!("展开收起", "Open / close")),
+                                            (true, crate::tr!("临时细线", "Toggle strip")),
+                                        ], 99.0);
+                                    });
+                                    if self.settings.island_hotkey_minimal {
+                                        settings_hint(ui,crate::tr!("保留原来的外观和避让设置。停靠在任务栏时仍切换展开收起。", "Keeps your appearance and auto-avoid settings. In the taskbar, the shortcut opens or closes the panel."));
+                                    }
+                                });
                                 let draft_id = ui.id().with("island-hotkey-draft");
                                 let mut key = ui.data(|data| data.get_temp::<String>(draft_id))
                                     .unwrap_or_else(|| self.settings.island_hotkey.clone());
@@ -3884,6 +3895,17 @@ impl App {
                         settings_card(ui, |ui| {
                             use crate::model::ExpandSpeed;
                             settings_search_focus::row(ui, Target::ExpandSpeed, |ui| {
+                                settings_control_row_right(ui, crate::tr!("展开方式", "Open with"), |ui| {
+                                    settings_segmented(ui, &mut self.settings.expand_on_click, &[
+                                        (false, crate::tr!("悬停", "Hover")),
+                                        (true, crate::tr!("点击", "Click")),
+                                    ], 80.0);
+                                });
+                                if !self.settings.expand_on_click {
+                                    setting_row(ui,crate::tr!("放宽细线呼出范围", "Widen strip hover area"),
+                                        crate::tr!("鼠标停在细线附近也能展开，不扩大点击区域。", "Hover near the strip to open it. The click area stays the same."),
+                                        &mut self.settings.wide_minimal_hover);
+                                }
                                 settings_control_row_right(ui, crate::tr!("展开速度", "Expansion speed"), |ui| {
                                     let speeds = [
                                         (ExpandSpeed::Fast, crate::tr!("快速", "Fast")),

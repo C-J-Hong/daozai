@@ -976,6 +976,7 @@ pub struct App {
     pub(crate) open: bool,
     hold_open: bool,
     hotkey_waiting_for_mouse: bool,
+    hotkey_minimal: bool,
     /// 顶栏为图钉让位的动画进度。
     pub(crate) hold_slot: f32,
     hover_since: Option<f64>,
@@ -1343,6 +1344,7 @@ impl App {
             last_time_rect: Rect::NOTHING,
             hold_open: false,
             hotkey_waiting_for_mouse: false,
+            hotkey_minimal: false,
             hold_slot: 0.0,
             reveal: 0.0,
             position_drag: None,
@@ -2799,7 +2801,7 @@ impl App {
         // 任务栏空位放不下最窄的歌词条时显示常驻内容。
         if self.lyric_base_width()<LYRIC_BAR_MIN {return false;}
         self.settings.island_lyrics && self.settings.visible_pages[0] && self.media.is_music() && self.media.playing
-            && !self.browser_minimal_active && !self.follow.minimal()
+            && !self.browser_minimal_active && !self.hotkey_minimal && !self.follow.minimal()
     }
     pub(crate) fn compact_notices(&self)->bool {
         // 任务栏里没有放小图标的余地，提示统一在任务栏上方弹出。
@@ -2907,7 +2909,7 @@ impl App {
 
     pub(crate) fn effective_minimal(&self)->bool {
         // 落进任务栏后不遮挡内容，不需要收成细条。
-        self.follow.minimal() || self.taskbar_lane.is_none() && (self.settings.minimal || self.browser_minimal_active)
+        self.follow.minimal() || self.taskbar_lane.is_none() && (self.settings.minimal || self.browser_minimal_active || self.hotkey_minimal)
     }
 
     pub fn follows_cursor(&self)->bool {self.settings.display_id==crate::follow_display::FOLLOW_CURSOR}
@@ -3213,6 +3215,8 @@ impl App {
             self.glass_tint=if self.glass_tint<=0.0 {target}else{anim::approach(self.glass_tint,target,3.0,dt)};
         }
         let browser_minimal=self.settings.browser_minimal && self.browser_at_top && self.taskbar_lane.is_none();
+        let toggle_strip = self.settings.island_hotkey_enabled && self.settings.island_hotkey_minimal && self.taskbar_lane.is_none();
+        if !toggle_strip { self.hotkey_minimal=false; }
         if browser_minimal && !self.browser_minimal_active && !self.hold_open {
             self.open=false;
             self.hover_lock=true;
@@ -3447,6 +3451,19 @@ impl App {
         let bridge=self.taskbar_bridge(win,self.last_island);
         let inside = !env.fullscreen_hidden && env.cursor.is_some_and(|c| hit.contains(c) || bridge.is_some_and(|r|r.contains(c)) || previous_menu.is_some_and(|r|r.contains(c)));
         let can_keep_hover = !env.fullscreen_hidden && !env.screen_locked && self.position_drag.is_none();
+        // 细线只放宽悬停判定，点击、滚轮和系统穿透仍使用原来的命中矩形。
+        let near_strip = can_keep_hover && !self.open && self.settings.wide_minimal_hover
+            && !self.settings.expand_on_click && self.effective_minimal() && !self.follow.minimal()
+            && self.notice.is_none() && self.notification_bell().is_none() && !self.island_lyrics_active()
+            && env.cursor.is_some_and(|point| {
+                let margin = if side {Vec2::new(8.,12.)} else {Vec2::new(12.,8.)};
+                hit.expand2(margin).contains(point) && env.screen.is_none_or(|screen|screen.contains(point))
+            });
+        // 先注册背景按钮，让后绘制的时钟、音乐和常驻入口优先处理各自的点击。
+        let click_open = self.settings.expand_on_click && !self.open && can_keep_hover
+            && !self.follow.minimal() && !self.touch_hover_guard && !self.drag_hot
+            && (self.compact_notices() || self.notice.is_none())
+            && ui.interact(hit,ui.id().with("click-open-island"),egui::Sense::click()).clicked() && inside;
         if !can_keep_hover {
             self.hotkey_waiting_for_mouse = false;
         } else if self.hotkey_waiting_for_mouse && inside {
@@ -3462,7 +3479,7 @@ impl App {
         self.page_scroll_area=self.page_scroll_area.filter(|area|self.open && !self.hover_lock
             && !env.fullscreen_hidden && !env.screen_locked && env.cursor.is_some_and(|c|area.contains(c))
             && !ctx.input(|i|i.pointer.any_pressed() || i.key_pressed(egui::Key::Escape)));
-        let page_hover=inside || self.page_scroll_area.is_some();
+        let page_hover=inside || near_strip || self.page_scroll_area.is_some();
         // 展开时，穿过面板到通知图标之间的空隙也算悬停；按钮仍只在图标本身响应点击。
         let on_notice=env.cursor.is_some_and(|c|badge.into_iter().chain(notice).any(|mut r|{
             if self.open {
@@ -3471,7 +3488,7 @@ impl App {
             }
             r.contains(c)
         }) || self.notice_details_rect(notice).is_some_and(|r|r.contains(c)));
-        if !inside && !opening_area_hovered {
+        if !inside && !near_strip && !opening_area_hovered {
             if self.touch_hover_guard {
                 // 触摸收起后，系统会留下停在岛体位置上的模拟光标；指针在岛外稳定停留一阵才释放守卫。
                 if env.cursor.is_some() {
@@ -3617,7 +3634,8 @@ impl App {
         let mut hotkey_closed = false;
         if env.island_hotkey_pressed && can_keep_hover && !self.is_editing() && !island_prompt_pending {
             self.forced_open_until = 0.0;
-            if self.open {
+            if toggle_strip { self.hotkey_minimal = !self.hotkey_minimal; }
+            if self.open || toggle_strip {
                 self.hold_open = false;
                 self.hover_lock = true;
                 #[cfg(windows)]
@@ -3659,7 +3677,8 @@ impl App {
                 self.leave_since=Some(self.t-LEAVE_DELAY-1.0);
             }
         }
-        let hover_wants_open = (page_hover || self.open && opening_area_hovered) && !self.hover_lock && !self.touch_hover_guard
+        let hover_wants_open = (self.open || !self.settings.expand_on_click)
+            && (page_hover || self.open && opening_area_hovered) && !self.hover_lock && !self.touch_hover_guard
             && (self.compact_notices() || self.notice.is_none() || self.open);
         let want = plugin_notice_detail || self.hold_open || self.hotkey_waiting_for_mouse || hover_wants_open || self.open && on_notice || (self.open && self.t<self.forced_open_until) || (self.open && self.t<self.touch_hold_until) || self.drag_hot || plugin_drop_hovered || volume_dragging || time_dragging || (self.is_editing() && self.open);
         #[cfg(feature="sdk-js")]
@@ -4005,6 +4024,12 @@ impl App {
         if !plugin_notice_detail && self.calendar.draft.is_some() && reveal>0.9 {self.calendar_editor_inputs(ui,origin,&mut cmds);}
         // 收起状态轻点的通用展开放在界面处理之后：常驻天气/系统性能等图标点击已在界面里展开对应页，不会被这里改走第一页。
         self.touch_finish_open_tap();
+        if click_open && !self.open && !hotkey_closed && !on_notice {
+            self.hover_lock=false;
+            self.leave_since=None;
+            self.expand_page();
+            ctx.request_repaint();
+        }
 
         // ---------- 输出 ----------
         let rel = |r: Rect| r.translate(-win.min.to_vec2());

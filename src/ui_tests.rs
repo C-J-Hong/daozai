@@ -4251,6 +4251,77 @@ fn browser_minimal_closes_the_open_island_but_still_allows_deliberate_hover(){
 }
 
 #[test]
+fn wide_minimal_hover_leaves_the_surrounding_click_area_untouched() {
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.app.settings.minimal=true;
+    h.app.settings.wide_minimal_hover=true;
+    for _ in 0..90 { h.frame(vec![]); }
+    let cursor=Pos2::new(WIN_W/2.0,crate::app::BAR_H_MIN+5.0);
+    h.hover(cursor,0.2);
+    assert!(!h.hit.contains(cursor) && !h.app.open);
+    h.hover(cursor,0.6);
+    assert!(h.app.open,"放宽后应能从细线附近悬停展开");
+    h.hover(Pos2::new(1.0,WIN_H-1.0),0.7);
+    assert!(!h.app.open);
+}
+
+#[test]
+fn click_expansion_ignores_hover_and_keeps_leave_to_close() {
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    for minimal in [false,true] {
+        let mut h=H::new();
+        h.app.settings.expand_on_click=true;
+        h.app.settings.show_clock=false;
+        h.app.settings.minimal=minimal;
+        h.app.settings.wide_minimal_hover=true;
+        let cursor=Pos2::new(WIN_W/2.0,if minimal {2.0}else{12.0});
+        h.hover(cursor,1.0);
+        assert!(!h.app.open,"仅移动指针不展开");
+        h.click(cursor);
+        assert!(h.app.open,"单击胶囊或细线时展开");
+        h.hover(cursor,0.5);
+        assert!(h.app.open);
+        h.hover(Pos2::new(1.0,WIN_H-1.0),0.7);
+        assert!(!h.app.open);
+    }
+}
+
+#[test]
+fn island_hotkey_minimal_is_temporary_and_does_not_overwrite_appearance() {
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.app.settings.island_hotkey_enabled=true;
+    h.app.settings.island_hotkey_minimal=true;
+    h.hover(Pos2::new(WIN_W/2.0,2.0),1.0);
+    assert!(h.app.open);
+    for expected in [true,false,true] {
+        h.island_hotkey_pressed=true;
+        h.frame(vec![]);
+        h.hover(Pos2::new(WIN_W/2.0,2.0),0.8);
+        assert!(!h.app.open && !h.app.settings.minimal);
+        assert_eq!(h.app.effective_minimal(),expected);
+    }
+    h.app.settings.island_hotkey_enabled=false;
+    h.frame(vec![]);
+    assert!(!h.app.effective_minimal());
+}
+
+#[test]
+fn expansion_preferences_round_trip_without_changing_old_defaults() {
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    let s=&mut h.app.settings;
+    assert!(!s.island_hotkey_minimal && !s.expand_on_click && !s.wide_minimal_hover);
+    s.island_hotkey_minimal=true;
+    s.expand_on_click=true;
+    s.wide_minimal_hover=true;
+    s.save();
+    let saved=crate::model::Settings::load();
+    assert!(saved.island_hotkey_minimal && saved.expand_on_click && saved.wide_minimal_hover);
+}
+
+#[test]
 fn minimal_hover_excludes_the_surrounding_browser_tabs() {
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     let mut h=H::new();
