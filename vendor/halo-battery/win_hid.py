@@ -8,6 +8,7 @@ from ctypes import wintypes
 
 from halo.hid_transport import MetadataApi, _HIDP_CAPS
 from halo.native_io import WindowsApi
+from receiver_status import verified_channel
 from providers.rapoo_models import PASSIVE_VT, RAPOO_VID
 
 
@@ -165,12 +166,13 @@ class WindowsHid:
                         strings[key] = None
                 match = INTERFACE.search(path)
                 interface = int(match[1], 16) if match else -1
-                # 两种接收器均由键鼠共用，核对鼠标产品串后才启用活动触发查询。
+                # 这些接收器编号可由键鼠共用，核对鼠标产品串后才启用活动触发查询。
                 product = (strings["product_string"] or "").strip().casefold()
                 mc_report_verified = (
                     attributes.vendor == 0x3837
                     and ((attributes.product == 0x1018 and product in MCHOSE_MOUSE_1018_NAMES)
-                         or (attributes.product == 0x1014 and product == "mchose a7 v3 ultra+"))
+                         or (attributes.product == 0x1014 and product == "mchose a7 v3 ultra+")
+                         or (attributes.product == 0x101D and product == "mchose v7 pro"))
                     and (interface, caps.UsagePage, caps.Usage) == (2, 0xFF01, 0x0001)
                     and (caps.InputReportByteLength, caps.OutputReportByteLength) == (64, 64)
                     and _report_pair_verified(dll, preparsed, 0x4D, 64)
@@ -196,6 +198,10 @@ class WindowsHid:
                 vid_pid = attributes.vendor, attributes.product
                 usage = caps.UsagePage, caps.Usage
                 io_lengths = caps.InputReportByteLength, caps.OutputReportByteLength
+                status_channel_verified = verified_channel(
+                    vid_pid, usage, interface, product, (*io_lengths, caps.FeatureReportByteLength),
+                    lambda kind, number, size: _report_verified(dll, preparsed, kind, number, size),
+                )
                 em905_report_verified = vid_pid == (0x25A7, 0xFA93) and (
                     usage == (0xFF02, 2) and caps.FeatureReportByteLength == 17 and _report_verified(dll, preparsed, 2, 8, 17)
                     or usage == (0xFF01, 0) and caps.InputReportByteLength == 17 and _report_verified(dll, preparsed, 0, 9, 17)
@@ -396,6 +402,7 @@ class WindowsHid:
                 "usage_page": caps.UsagePage,
                 "usage": caps.Usage,
                 "bus_type": 1,
+                "status_channel_verified": status_channel_verified,
                 "gladius_iv_verified": gladius_iv_verified,
                 "p75_report_verified": p75_report_verified,
                 "mc_report_verified": mc_report_verified,
