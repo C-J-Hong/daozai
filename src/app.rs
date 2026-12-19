@@ -3069,7 +3069,8 @@ impl App {
     /// 展开后胶囊原来的位置仍算悬停，鼠标从任务栏移向面板时不会收起。这里不接收点击。
     fn taskbar_bridge(&self,win:Rect,panel:Rect)->Option<Rect> {
         let lane=self.taskbar_lane.filter(|_|self.open)?;
-        let width=self.resident.target.width.min(self.resident_limit()).max(BAR_W_MIN);
+        // 歌词和未读图标也属于原来的悬停区域。
+        let width=(self.base_size().0+self.unread_stack_len(true)).min(lane.width);
         let x=win.center().x+lane.body_center(width);
         Some(Rect::from_min_max(Pos2::new(x-width/2.0,panel.bottom().min(win.bottom())),Pos2::new(x+width/2.0,win.bottom()+1.0)))
     }
@@ -5071,6 +5072,8 @@ impl App {
                 // 悬停时轻微胀大：厚度方向胀得多一点（侧边停靠时厚度是宽度）。
                 let (sw,sh)=if self.side(){(SWELL.1,SWELL.0)}else{SWELL};
                 self.w.target = bw * sw;
+                // 给未读图标和相邻任务栏按钮留出位置，上弹的横幅不受空位限制。
+                if self.taskbar_lane.is_some() && self.notice.is_none() {self.w.target=self.w.target.min(self.resident_limit());}
                 self.h.target = bh * sh;
             }
         } else {

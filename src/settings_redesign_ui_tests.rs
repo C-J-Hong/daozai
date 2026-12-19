@@ -1929,6 +1929,27 @@ fn settings_search_opens_pages_for_full_control_labels() {
 }
 
 #[test]
+fn settings_search_opens_taskbar_dock_in_a_small_window() {
+    use crate::locale::Language::{Chinese, English};
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    for language in [Chinese, English] {
+        let mut ui = SettingsSearchUi::new(language);
+        let taskbar = crate::tr!("任务栏", "Taskbar");
+        ui.type_query(taskbar);
+        ui.click_result(crate::tr!("停靠", "Dock"));
+        for _ in 0..12 { ui.frame(vec![]); }
+        assert!(!ui.h.app.settings.in_taskbar(), "搜索定位不应修改停靠位置");
+        ui.click_at(ui.text(taskbar, false).expect("任务栏选项应完整可见"));
+        for _ in 0..6 { ui.frame(vec![]); }
+        assert!(ui.h.app.settings.in_taskbar());
+        ui.capture(crate::tr!("taskbar-zh.png", "taskbar-en.png"));
+        ui.click_at(ui.text(crate::tr!("底部", "Bottom"), false).expect("保留普通底部停靠"));
+        assert_eq!(ui.h.app.settings.dock, crate::model::Dock::Bottom);
+        assert!(!ui.h.app.settings.in_taskbar());
+    }
+}
+
+#[test]
 fn settings_search_recalls_common_controls_in_both_languages() {
     use crate::extras::{SETTINGS_TAB_APPEARANCE, SETTINGS_TAB_POSITION};
     use crate::locale::Language::{Chinese, English};
@@ -1945,6 +1966,8 @@ fn settings_search_recalls_common_controls_in_both_languages() {
             (crate::tr!("展开速度", "Expansion speed"), crate::tr!("展开速度", "Expansion speed"), general, 0),
             (crate::tr!("显示器", "monitor"), crate::tr!("显示屏", "Display"), position, SETTINGS_TAB_POSITION),
             (crate::tr!("跟随鼠标", "Follow mouse"), crate::tr!("显示屏", "Display"), position, SETTINGS_TAB_POSITION),
+            (crate::tr!("任务栏", "Taskbar"), crate::tr!("停靠", "Dock"), position, SETTINGS_TAB_POSITION),
+            (crate::tr!("任务栏位置", "Taskbar Spot"), crate::tr!("停靠", "Dock"), position, SETTINGS_TAB_POSITION),
             (crate::tr!("水平位置", "Horizontal"), crate::tr!("水平位置", "Horizontal"), position, SETTINGS_TAB_POSITION),
             (crate::tr!("极简模式", "Minimal Mode"), crate::tr!("极简刘海", "Minimal Mode"), crate::tr!("外观", "Appearance"), SETTINGS_TAB_APPEARANCE),
             (crate::tr!("喝水间隔", "hydration interval"), crate::tr!("提醒间隔", "Interval"), focus, 2),

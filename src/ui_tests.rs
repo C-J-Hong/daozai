@@ -2245,6 +2245,18 @@ fn taskbar_lyrics_shrink_with_the_slot_before_giving_way_to_resident_items() {
             egui::Shape::Text(text) if "这是一句相当长的歌词需要在很窄的任务栏空位里分成几段显示".contains(text.galley.text()) && text.galley.text().chars().count()>2=>
                 Some(text.visual_bounding_rect().translate(-screen.min.to_vec2())*1.25),_=>None}).expect("歌词可见");
         assert!(line.left()>rest.left()+36.0*1.25 && line.right()<rest.right()-30.0*1.25,"{width}：歌词不碰封面和声波 {line:?} / {rest:?}");
+        // 从歌词条末端慢慢移向面板，在任务栏上沿短暂停留也应保持展开。
+        let x=(rest.right()-5.0)/1.25;
+        for y in [rest.center().y,1141.0] {
+            for _ in 0..90 {
+                island_drag_frame(&mut h,bounds,1.25,Some(Pos2::new(x,y/1.25)),None);
+                if !h.app.open {
+                    let right=(h.app.last_island.right()-screen.left())*1.25;
+                    assert!(right<=15.0+width as f32+1.0,"{width}：悬停时超出空位，右端 {right}");
+                }
+            }
+            assert!(h.app.open,"{width}：从歌词条末端移向展开面板时收起，y={y}");
+        }
     }
 }
 
