@@ -195,18 +195,23 @@ mod watch {
     }
 
     /// 目标屏幕底边的横向任务栏。
-    unsafe fn find_bar(target: Target) -> Option<(HWND, Bounds)> {
+    unsafe fn find_bar(target: Target, known: Option<isize>) -> Option<(HWND, Bounds)> {
+        let matching = |hwnd: HWND| {
+            let mut bar = window_bounds(hwnd).filter(|_| IsWindowVisible(hwnd).as_bool())?;
+            let screen = target.screen;
+            if bar.left < screen.left || bar.right > screen.right || bar.bottom != screen.bottom
+                || bar.right - bar.left <= (bar.bottom - bar.top) * 2 { return None; }
+            // 小任务栏的窗口可能高于画面，以工作区让出的高度为准。
+            if target.work.bottom > bar.top && target.work.bottom < bar.bottom { bar.top = target.work.bottom; }
+            Some((hwnd, bar))
+        };
+        // 开始菜单打开时任务栏升到更高层，枚举窗口找不到它，先用上次的句柄。
+        if let Some(found) = known.and_then(|known| matching(HWND(known as _))) { return Some(found); }
         for class in [w!("Shell_TrayWnd"), w!("Shell_SecondaryTrayWnd")] {
             let mut previous = HWND::default();
             while let Ok(hwnd) = FindWindowExW(HWND::default(), previous, class, PCWSTR::null()) {
                 previous = hwnd;
-                let Some(mut bar) = window_bounds(hwnd).filter(|_| IsWindowVisible(hwnd).as_bool()) else { continue };
-                let screen = target.screen;
-                if bar.left < screen.left || bar.right > screen.right || bar.bottom != screen.bottom
-                    || bar.right - bar.left <= (bar.bottom - bar.top) * 2 { continue; }
-                // 小任务栏的窗口可能高于画面，以工作区让出的高度为准。
-                if target.work.bottom > bar.top && target.work.bottom < bar.bottom { bar.top = target.work.bottom; }
-                return Some((hwnd, bar));
+                if let Some(found) = matching(hwnd) { return Some(found); }
             }
         }
         None
@@ -225,7 +230,7 @@ mod watch {
     }
 
     unsafe fn scan(ui: &IUIAutomation, target: Target, previous: Option<Slot>) -> Scan {
-        let Some((hwnd, bar)) = find_bar(target) else { return Scan::Missing };
+        let Some((hwnd, bar)) = find_bar(target, previous.map(|slot| slot.window)) else { return Scan::Missing };
         let Ok(mut occupied) = buttons(ui, hwnd, bar) else { return Scan::Unreadable };
         if occupied.is_empty() { return Scan::Unreadable; }
         if let Some(tray) = FindWindowExW(hwnd, None, w!("TrayNotifyWnd"), PCWSTR::null()).ok().and_then(|tray| window_bounds(tray)) {
@@ -276,7 +281,7 @@ mod watch {
             let ui: IUIAutomation = CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER).unwrap();
             for display in crate::display_layout::connected() {
                 let target = Target { screen: display.bounds, work: display.work, scale: display.scale(1.0), island: 0 };
-                let Some((hwnd, bar)) = find_bar(target) else { println!("{}：没有底部任务栏", display.label); continue };
+                let Some((hwnd, bar)) = find_bar(target, None) else { println!("{}：没有底部任务栏", display.label); continue };
                 println!("{} {bar:?} 按钮 {:?} 外来 {:?}", display.label, buttons(&ui, hwnd, bar), foreign_children(hwnd));
                 let start = std::time::Instant::now();
                 for _ in 0..20 { scan(&ui, target, None); }

@@ -2162,6 +2162,13 @@ fn taskbar_dock_rests_in_the_slot_and_opens_above_the_taskbar() {
             let gap=if anchor_right{(rest.right()-right as f32).abs()}else{(rest.left()-left as f32).abs()};
             assert!(gap<1.5,"贴着空位的固定一端：{rest:?}");
 
+            // 停在胶囊两端的边缘也能展开，不在胀大和缩回之间来回。
+            for x in [rest.left()+3.0,rest.right()-3.0] {
+                for _ in 0..60 {island_drag_frame(&mut h,bounds,ppp,Some(Pos2::new(x/ppp,rest.center().y/ppp)),None);}
+                assert!(h.app.open,"停在边缘 {x} 时展开：{rest:?}");
+                for _ in 0..150 {island_drag_frame(&mut h,bounds,ppp,Some(Pos2::new(900.0,200.0)),None);}
+                assert!(!h.app.open);
+            }
             let pointer=Pos2::new(rest.center().x/ppp,rest.center().y/ppp);
             let mut last=rest.top();
             for _ in 0..120 {

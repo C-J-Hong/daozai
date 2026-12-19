@@ -3751,7 +3751,7 @@ impl App {
             // 极淡的底：分层画面据此确认岛体已经画好，鼠标也不会从字缝漏到任务栏。
             painter.rect_filled(body, radius, Color32::from_black_alpha(3));
             let hover = ctx.animate_bool_with_time(egui::Id::new("taskbar-hover"), inside && !self.open, 0.12) * embed;
-            let highlight = if self.taskbar_slot.is_some_and(|slot| slot.light) { Color32::from_white_alpha(150) } else { Color32::from_white_alpha(20) };
+            let highlight = if self.taskbar_slot.is_some_and(|slot| slot.light) { Color32::from_rgba_premultiplied(150, 150, 150, 150) } else { Color32::from_rgba_premultiplied(20, 20, 20, 20) };
             painter.rect_filled(body, 5.0, paint::alpha(highlight, hover));
         }
         let animated_surface = !self.glassy() && skin.has_animated_surface() && embed < 0.99
@@ -4245,7 +4245,9 @@ impl App {
             Rect::from_min_size(Pos2::new(cx - PW / 2.0 - 4.0, top), Vec2::new(PW + 8.0, self.expanded_height() + 2.0))
         } else {
             let (bw,bh)=self.base_size();
-            let (hit_w,hit_h)=(self.w.pos.min(bw),bh+4.0);
+            // 任务栏里的胶囊有一端固定，胀大时中心会移动，命中区要跟着变宽，否则停在固定端的鼠标会反复进出。
+            let max_w=if self.taskbar_lane.is_some() {bw*SWELL.0}else{bw};
+            let (hit_w,hit_h)=(self.w.pos.min(max_w),bh+4.0);
             Rect::from_min_size(Pos2::new(cx-hit_w/2.0,top),Vec2::new(hit_w,hit_h))
         }
     }
