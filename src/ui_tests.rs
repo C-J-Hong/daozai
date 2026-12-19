@@ -11657,6 +11657,30 @@ fn deepseek_balance_gallery(){
 }
 
 #[test]
+fn pinned_deepseek_balance_can_show_cents_without_changing_account_data(){
+    use crate::quota::{Config,Provider,Event};
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    let id=h.app.quota.config.connect_deepseek("preview".into(),"DeepSeek".into());
+    h.app.quota.config.save();
+    let file=crate::model::config_dir().join("ai-quota.json");
+    let mut cfg:serde_json::Value=serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    cfg["balance_decimals"]=serde_json::json!(2);
+    std::fs::write(&file,serde_json::to_vec(&cfg).unwrap()).unwrap();
+    h.app.quota.config=Config::load();
+    h.app.settings.pet=false;
+    for (amount,label) in [("4.18","¥4.18"),("0.29","¥0.29"),("212.87","¥212.87")]{
+        let snapshot=crate::quota::parse(Provider::DeepSeek,&serde_json::json!({"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":amount,"topped_up_balance":amount,"granted_balance":"0.00"}]})).unwrap();
+        h.app.quota_event(Event{id:id.clone(),result:Ok(snapshot)});
+        for _ in 0..90{h.frame(vec![]);}
+        let shape=h.shapes.iter().find_map(|s|match &s.shape{
+            egui::Shape::Text(t) if t.galley.text()==label=>Some(t.visual_bounding_rect()),_=>None
+        }).unwrap_or_else(||panic!("缺少金额 {label}"));
+        assert!(shape.right()<h.region.right());
+    }
+}
+
+#[test]
 fn deepseek_compact_amount_fits_text_and_opens_account(){
     use crate::quota::{Provider,Event};
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();h.quota_accounts(5);h.app.settings.pet=false;h.app.settings.resident_order=[1,9,2,0,5,6,7,10,11].map(crate::bar_layout::ResidentItem::Builtin).to_vec();
