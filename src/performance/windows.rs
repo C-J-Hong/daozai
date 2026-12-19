@@ -710,7 +710,7 @@ fn pick_gpu(candidates: &[GpuCandidate]) -> Option<usize> {
 }
 
 /// 把候选适配器和选择结果写进诊断，便于排查读数异常。
-fn log_choice(adapters: &[(::windows::Win32::Graphics::Dxgi::DXGI_ADAPTER_DESC1, bool)], candidates: &[GpuCandidate], chosen: usize) {
+fn log_choice(adapters: &[(::windows::Win32::Graphics::Dxgi::DXGI_ADAPTER_DESC1, Option<bool>)], candidates: &[GpuCandidate], chosen: usize) {
     use std::fmt::Write;
     let mut line = format!("{} 性能页显卡：选中 #{chosen}", chrono::Local::now().format("%m-%d %H:%M:%S"));
     for (i, ((d, _), c)) in adapters.iter().zip(candidates).enumerate() {
@@ -743,7 +743,11 @@ impl Gpu {
         let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.ok()?;
         let adapters: Vec<_> = (0..)
             .map_while(|i| unsafe { factory.EnumAdapters1(i) }.ok())
-            .filter_map(|a| Some((unsafe { a.GetDesc1() }.ok()?, unsafe { a.EnumOutputs(0) }.is_ok())))
+            .filter_map(|a| {
+                let output = unsafe { a.EnumOutputs(0) }.ok().map(|out|
+                    unsafe { out.GetDesc() }.is_ok_and(|desc| desc.AttachedToDesktop.as_bool()));
+                Some((unsafe { a.GetDesc1() }.ok()?, output))
+            })
             .filter(|(d, _)| d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0)
             .collect();
         let counted = engine_counter_luids();
@@ -754,7 +758,7 @@ impl Gpu {
                 // 读不到计数器列表（计数器被禁用等）时这一项不参与比较。
                 counters: counted.as_ref().is_none_or(|luids| luids.contains(&luid_key(d.AdapterLuid))),
                 active: engine_active(d.AdapterLuid),
-                outputs: *outputs,
+                outputs: outputs.is_some(),
             })
             .collect();
         let chosen = pick_gpu(&candidates)?;
@@ -796,7 +800,9 @@ impl Gpu {
             if desc.VendorId == 0x10de && gpu.capacity != 0
                 && adapters.iter().filter(|(d, _)| d.VendorId == 0x10de).count() == 1
             {
-                gpu.power = adapter_pci_address(open.hAdapter).and_then(gpu_power::NvidiaPower::new);
+                let attached = adapters[chosen].1 == Some(true);
+                gpu.power = adapter_pci_address(open.hAdapter)
+                    .and_then(|address| gpu_power::NvidiaPower::new(address, attached));
             }
         }
         Some(gpu)
@@ -866,7 +872,7 @@ impl Gpu {
             r.gpu_engines = kinds;
         }
         if let Some(power) = &mut self.power {
-            r.gpu_watts = power.poll(now, gpu_power && r.gpu.is_some_and(|load| load >= 1.));
+            r.gpu_watts = power.poll(now, gpu_power, r.gpu);
         } else if gpu_power {
             if let Some((watts, kind)) = self.native_vendor.and_then(|(vendor, device)| cpu_native::read_gpu(vendor, device)) {
                 r.gpu_watts = Some(watts);
