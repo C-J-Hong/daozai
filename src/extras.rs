@@ -3594,7 +3594,7 @@ impl App {
                             ui.add_enabled_ui(self.module_on(crate::app::PERFORMANCE_PAGE),|ui|setting_row(ui,crate::tr!("系统性能", "Performance"),crate::tr!("点击常驻指标打开性能页", "Click a metric to open Performance"),&mut self.settings.show_performance));
                             ui.separator();
                             let before=self.quota.config.compact;
-                            resident_setting_row(ui,crate::tr!("AI 额度", "AI Usage"),crate::tr!("常驻账号，WorkBuddy 积分在前，DeepSeek 余额在最后", "Show pinned accounts, with WorkBuddy first and DeepSeek last"),
+                            resident_setting_row(ui,crate::tr!("AI 额度", "AI Usage"),crate::tr!("在 AI 额度设置中拖动账号可调整显示顺序", "Drag accounts in AI Usage settings to change the display order"),
                                 self.module_on(crate::app::QUOTA_PAGE),&mut self.quota.config.compact);
                             if before!=self.quota.config.compact {self.quota.config.save();}
                         });

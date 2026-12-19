@@ -110,8 +110,8 @@ impl RelayIcon {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Config {pub enabled:bool, pub compact:bool, pub relay_decimals:u8, pub selected:String, pub accounts:Vec<Account>, pub colors:HashMap<String,Accent>, pub(crate) relay_icons:HashMap<String,RelayIcon>}
-impl Default for Config {fn default()->Self {Self{enabled:true,compact:true,relay_decimals:4,selected:String::new(),accounts:vec![],colors:HashMap::new(),relay_icons:HashMap::new()}}}
+pub struct Config {pub enabled:bool, pub compact:bool, pub relay_decimals:u8, pub manual_order:bool, pub selected:String, pub accounts:Vec<Account>, pub colors:HashMap<String,Accent>, pub(crate) relay_icons:HashMap<String,RelayIcon>}
+impl Default for Config {fn default()->Self {Self{enabled:true,compact:true,relay_decimals:4,manual_order:false,selected:String::new(),accounts:vec![],colors:HashMap::new(),relay_icons:HashMap::new()}}}
 impl Config {
     pub fn load()->Self {
         let path=crate::model::config_dir().join("ai-quota.json");
@@ -128,12 +128,12 @@ impl Config {
             let icon=RelayIcon::ALL.into_iter().find(|icon|icon.key()==key && *icon!=RelayIcon::Key)?;
             Some((a.id.clone(),icon))
         }).collect();
-        Self{enabled:v["enabled"].as_bool().unwrap_or(true),compact:v["compact"].as_bool().unwrap_or(true),relay_decimals:v["relay_decimals"].as_u64().filter(|n|*n<=4).unwrap_or(4) as u8,selected:v["selected"].as_str().unwrap_or_default().into(),accounts,colors,relay_icons}
+        Self{enabled:v["enabled"].as_bool().unwrap_or(true),compact:v["compact"].as_bool().unwrap_or(true),relay_decimals:v["relay_decimals"].as_u64().filter(|n|*n<=4).unwrap_or(4) as u8,manual_order:v["manual_order"].as_bool().unwrap_or(false),selected:v["selected"].as_str().unwrap_or_default().into(),accounts,colors,relay_icons}
     }
     fn json(&self)->Value {
         let colors:serde_json::Map<String,Value>=self.colors.iter().map(|(id,color)|(id.clone(),json!(color.key()))).collect();
         let relay_icons:serde_json::Map<String,Value>=self.relay_icons.iter().map(|(id,icon)|(id.clone(),json!(icon.key()))).collect();
-        json!({"enabled":self.enabled,"compact":self.compact,"relay_decimals":self.relay_decimals,"selected":self.selected,"colors":colors,"relay_icons":relay_icons,"accounts":self.accounts.iter().map(|a|json!({"id":a.id,"provider":a.provider.name(),"alias":a.alias,"source":a.source,"slot":a.slot,"enabled":a.enabled,"pinned":a.pinned})).collect::<Vec<_>>()})
+        json!({"enabled":self.enabled,"compact":self.compact,"relay_decimals":self.relay_decimals,"manual_order":self.manual_order,"selected":self.selected,"colors":colors,"relay_icons":relay_icons,"accounts":self.accounts.iter().map(|a|json!({"id":a.id,"provider":a.provider.name(),"alias":a.alias,"source":a.source,"slot":a.slot,"enabled":a.enabled,"pinned":a.pinned})).collect::<Vec<_>>()})
     }
     pub(crate) fn relay_icon(&self, account:&Account)->RelayIcon {
         if account.provider.relay() {self.relay_icons.get(&account.id).copied().unwrap_or_default()}
@@ -288,10 +288,18 @@ impl Config {
     pub fn selected_index(&self)->Option<usize>{self.accounts.iter().position(|a|a.id==self.selected && a.enabled).or_else(||self.accounts.iter().position(|a|a.enabled))}
     pub fn move_account(&mut self,from:&str,to:&str){
         if let (Some(source),Some(target))=(self.accounts.iter().position(|a|a.id==from),self.accounts.iter().position(|a|a.id==to)){
+            if source==target{return;}
             let account=self.accounts.remove(source);self.accounts.insert(target,account);
+            self.manual_order=true;
         }
     }
-    pub fn ordered_indices(&self,pinned:bool)->Vec<usize>{let mut indices:Vec<_>=self.accounts.iter().enumerate().filter_map(|(i,a)|(a.enabled && (!pinned||a.pinned)).then_some(i)).collect();indices.sort_by_key(|i|match self.accounts[*i].provider{Provider::WorkBuddy=>1,Provider::DeepSeek=>2,_=>0});indices}
+    pub fn ordered_indices(&self,pinned:bool)->Vec<usize>{
+        let mut indices:Vec<_>=self.accounts.iter().enumerate().filter_map(|(i,a)|(a.enabled && (!pinned||a.pinned)).then_some(i)).collect();
+        if !self.manual_order {
+            indices.sort_by_key(|i|match self.accounts[*i].provider{Provider::WorkBuddy=>1,Provider::DeepSeek=>2,_=>0});
+        }
+        indices
+    }
     pub fn pinned_indices(&self)->Vec<usize>{self.ordered_indices(true)}
     pub fn reconnect_deepseek(&mut self,id:&str,slot:String,alias:String)->Result<String,String>{
         if self.accounts.iter().any(|a|a.id!=id&&a.provider==Provider::DeepSeek&&a.slot.as_deref()==Some(&slot)){return Err("这把 API Key 已连接到另一个账号".into());}
@@ -885,6 +893,23 @@ fn fetch_subscription_at(agent:&ureq::Agent,account:&Account,url:&str)->Result<S
         let mut c=Config::default();let id=c.connect_deepseek("old".into(),"工作".into());c.accounts[0].pinned=false;c.accounts[0].enabled=false;c.colors.insert(id.clone(),Accent::Gold);
         assert_eq!(c.reconnect_deepseek(&id,"new".into(),"工作".into()).unwrap(),id);assert_eq!(c.accounts.len(),1);assert_eq!(c.accounts[0].slot.as_deref(),Some("new"));assert!(!c.accounts[0].pinned);assert!(!c.accounts[0].enabled);assert_eq!(c.colors[&id],Accent::Gold);
         c.connect_deepseek("other".into(),"个人".into());assert!(c.reconnect_deepseek(&id,"other".into(),"工作".into()).is_err());assert_eq!(c.accounts[0].slot.as_deref(),Some("new"));
+    }
+    #[test] fn manual_quota_order_survives_provider_grouping_and_reload(){
+        let mut c=Config::default();
+        for (id,provider) in [("a",Provider::Codex),("b",Provider::WorkBuddy),("c",Provider::DeepSeek),("d",Provider::Claude)]{
+            c.accounts.push(Account{id:id.into(),provider,alias:id.into(),source:PathBuf::new(),slot:None,enabled:true,pinned:true});
+        }
+        c.move_account("b","b");
+        assert_eq!(c.pinned_indices(),[0,3,1,2],"没有真正移动时保留原来的分组");
+        c.move_account("c","a");
+        let mut loaded=Config::from_json(&c.json());
+        let names=|c:&Config,pinned| c.ordered_indices(pinned).iter().map(|&i|c.accounts[i].id.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&loaded,true),["c","a","b","d"]);
+        assert_eq!(names(&loaded,false),["c","a","b","d"]);
+        loaded.accounts[1].enabled=false;
+        loaded.accounts[2].pinned=false;
+        assert_eq!(names(&loaded,true),["c","d"]);
+        assert_eq!(names(&loaded,false),["c","b","d"]);
     }
     #[test] fn deepseek_stays_last_and_visible_with_overflow(){
         let mut c=Config::default();c.connect_deepseek("key-reference".into(),"余额".into());
