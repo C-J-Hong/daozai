@@ -78,12 +78,24 @@ pub(super) struct Reading {
 }
 
 impl Reading {
-    fn is_recent_sample(&self, now: Instant) -> bool {
+    pub(super) fn fresh_for(&self) -> Duration {
+        // 键盘仅在输入后采集。耳机静默五分钟才查询，再留一轮宿主轮询的余量。
+        if self.level.is_none() {
+            return super::FRESH_FOR;
+        }
+        match (self.vid, self.pid, self.kind.as_str()) {
+            (0x3837, 0x3033, "keyboard") if self.name == "MCHOSE K99 V3" => Duration::from_secs(900),
+            (0x1532, 0x0577 | 0x057A, "headset") => Duration::from_secs(390),
+            _ => super::FRESH_FOR,
+        }
+    }
+
+    pub(super) fn is_recent_sample(&self, now: Instant) -> bool {
         // 组件确认型号时也会给出采样时间，设备可能没有电量或充电状态。
         self.online != Some(false)
             && self
                 .sampled_at
-                .is_some_and(|at| now.saturating_duration_since(at) <= super::FRESH_FOR)
+                .is_some_and(|at| now.saturating_duration_since(at) <= self.fresh_for())
     }
 }
 
@@ -370,7 +382,7 @@ fn validate_reply(
             reading.sampled_at = match reading.age_ms {
                 Some(age) => {
                     let age = Duration::from_millis(age);
-                    (age <= super::FRESH_FOR)
+                    (age <= reading.fresh_for())
                         .then(|| observed.checked_sub(age))
                         .flatten()
                 }
@@ -808,6 +820,36 @@ mod tests {
             .devices
             .iter()
             .all(|device| device.sampled_at.is_none()));
+    }
+
+    #[test]
+    fn halo_slow_receivers_keep_real_samples_until_their_own_deadline() {
+        let start = Instant::now();
+        for (vid, pid, kind, name, seconds) in [
+            (0x3837, 0x3033, "keyboard", "MCHOSE K99 V3", 900),
+            (0x1532, 0x0577, "headset", "Razer BlackShark V3 Pro", 390),
+            (0x1532, 0x057A, "headset", "Razer BlackShark V3", 390),
+            (0x1532, 0x00E6, "mouse", "Razer Viper V4 Pro", 180),
+            (0x3837, 0x3033, "keyboard", "迈从 G75 V2", 180),
+        ] {
+            let instance = format!(r"USB\VID_{vid:04X}&PID_{pid:04X}\RADIO");
+            let targets = Targets {
+                generation: 1,
+                receivers: vec![Receiver { vid, pid, usb_instance: instance.clone() }],
+            };
+            for age in [seconds, seconds + 1] {
+                let now = start + Duration::from_secs(age);
+                let sample = json!({
+                    "key":"radio", "name":name, "kind":kind, "level":83,
+                    "charging":false, "online":true, "vid":vid, "pid":pid,
+                    "usb_instance":instance, "fresh":true, "age_ms":age * 1000
+                });
+                let snapshot = validate_reply(reply(vec![sample]), 4, &targets, now, now).unwrap();
+                let reading = &snapshot.devices[0];
+                assert_eq!(reading.sampled_at, (age == seconds).then_some(start));
+                assert_eq!(reading.is_recent_sample(now), age == seconds);
+            }
+        }
     }
 
     #[test]

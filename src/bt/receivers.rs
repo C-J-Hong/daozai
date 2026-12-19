@@ -509,10 +509,7 @@ fn merge_enhanced(
         let Some(instance) = observed.usb_instance.as_deref() else {
             continue;
         };
-        if observed.online == Some(false)
-            || !observed.sampled_at.is_some_and(|at| {
-                at >= started && now.saturating_duration_since(at) <= super::FRESH_FOR
-            })
+        if !observed.is_recent_sample(now) || observed.sampled_at.is_none_or(|at| at < started)
         {
             continue;
         }
@@ -554,6 +551,7 @@ fn merge_enhanced(
                         sampled,
                         observed.charging,
                     );
+                    reading.fresh_for = observed.fresh_for();
                     reading.approximate = observed.approximate;
                     reading
                 });
@@ -866,6 +864,29 @@ mod tests {
         snapshot.devices[1].online = Some(true);
         let only_second = merge_enhanced(&[first], &snapshot, started, now).unwrap();
         assert_eq!(only_second, merged[1..2]);
+    }
+
+    #[test]
+    fn idle_k99_keeps_its_original_sample_through_display_and_expires() {
+        const INSTANCE: &str = r"USB\VID_3837&PID_3033\K99";
+        let devices = receiver_snapshot_with_product(None, [INSTANCE], |_| Some("MCHOSE K99 V3 2.4G".into()));
+        let start = Instant::now();
+        let mut reading: halo_worker::Reading = serde_json::from_value(json!({
+            "key": "k99", "name": "MCHOSE K99 V3", "kind": "keyboard",
+            "level": 83, "charging": false, "online": true,
+            "vid": 0x3837, "pid": 0x3033, "usb_instance": INSTANCE,
+            "fresh": true, "age_ms": 0
+        })).unwrap();
+        reading.sampled_at = Some(start);
+        let now = start + Duration::from_secs(241);
+        let snapshot = halo_worker::Snapshot { generation: 1, observed: now, devices: vec![reading] };
+        let merged = merge_enhanced(&devices, &snapshot, start, now).unwrap();
+        assert_eq!(merged[0].battery, Some(83));
+        assert!(!merged[0].stale_at(now));
+        let late = start + Duration::from_secs(901);
+        assert!(merged[0].stale_at(late));
+        assert!(merge_enhanced(&devices, &snapshot, start, late).is_none());
+        assert!(merge_enhanced(&devices, &snapshot, now, now).is_none());
     }
 
     #[test]
