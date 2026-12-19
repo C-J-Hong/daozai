@@ -251,9 +251,9 @@ pub fn install() {
         let message = info.payload_as_str().unwrap_or_default();
         let graphics = GRAPHICS.get().map(String::as_str).unwrap_or_default();
         let mut details = panic_details(&location, message, graphics, std::backtrace::Backtrace::force_capture());
-        // DX12 内存耗尽：下次启动改用 Vulkan，避免重启后再涨一次。
+        // DX12 内存耗尽：标记下次启动回退，避免重启后再涨一次。
         if wgpu_out_of_memory(&location, message) && daozai::renderer::request_backend_fallback("图形内存耗尽") {
-            details.push_str("\n判断：Direct3D 12 内存耗尽，下次启动改用 Vulkan。\n");
+            details.push_str("\n判断：Direct3D 12 内存耗尽，已标记下次启动时切换渲染方式。\n");
         }
         // 主线程出错会让整个岛仔退出：记下原因后直接自动重启，不弹窗打断。后台线程出错不影响主界面，仍按原样提示。
         if std::thread::current().name() == Some("main") && relaunch_after_failure("程序异常") {

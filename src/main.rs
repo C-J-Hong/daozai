@@ -1953,12 +1953,12 @@ impl RendererWatch {
     /// 返回需要重启的原因。每个进程最多触发一次。`display_id` 是设置里选的屏幕。
     fn check(&mut self,state:&eframe::egui_wgpu::RenderState,guarded:bool,display_id:&str)->Option<String> {
         if self.done || !daozai::renderer::compat_dx12() {return None;}
-        // 资源保护已熔断且内存严重超标：DX12 在这台电脑上内存失控（#351），下次启动改用 Vulkan。
+        // 资源保护已熔断且内存严重超标：DX12 在这台电脑上内存失控（#351），下次启动时回退。
         if guarded {
             let private=daozai::resources::snapshot().map_or(0,|value|value.private_bytes);
             if private>=1536*1024*1024 && daozai::renderer::request_backend_fallback(&format!("{:.1}GB",private as f64/(1u64<<30) as f64)) {
                 self.done=true;
-                return Some(format!("Direct3D 12 内存失控（{} MB），改用 Vulkan",private>>20));
+                return Some(format!("Direct3D 12 内存持续上涨（{} MB），重启后切换渲染方式",private>>20));
             }
         }
         if !self.checked.ready(Duration::from_secs(5)) {return None;}
