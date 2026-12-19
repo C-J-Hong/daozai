@@ -3899,13 +3899,13 @@ impl App {
                 let overlay=Card::new(ui,panel.min+Vec2::new(self.pet_space(),0.0),clip).faded(opacity);
                 let overlay=if interactive {overlay}else{overlay.ghost()};
                 if interactive && a.title=="系统音量" {top_bar_notice=Some(clip);}
-                self.draw_notice(&overlay,panel,&a,&mut cmds);
+                self.draw_notice(&overlay,panel,&a,&mut cmds,env);
             }
         }else if banner {
             if let Some(a)=self.notice.clone(){
                 let clip=panel.intersect(ui.max_rect());
                 top_bar_notice=Some(clip);
-                self.draw_notice(&Card::new(ui,panel.min+Vec2::new(self.pet_space(),0.0),clip),panel,&a,&mut cmds);
+                self.draw_notice(&Card::new(ui,panel.min+Vec2::new(self.pet_space(),0.0),clip),panel,&a,&mut cmds,env);
             }
         }else if !plugin_notice_detail && (!minimal_pill || pc > 0.0) {
             self.resident_header(&base, panel, cx, if restoring_lyrics{0.0}else{pc}, reveal, env, resident_day.as_ref(), &mut cmds);
@@ -3961,7 +3961,7 @@ impl App {
                 painter.rect_stroke(rect,radius,egui::Stroke::new(1.0_f32,self.glass_rim()),egui::StrokeKind::Inside);
             }
             keep_colors.push((from,crate::skin_paint::shape_count(&ctx,layer)));
-            self.draw_notice(&Card::new(ui,rect.min,rect.intersect(ui.max_rect())),rect,&self.hud_notice.clone().unwrap(),&mut cmds);
+            self.draw_notice(&Card::new(ui,rect.min,rect.intersect(ui.max_rect())),rect,&self.hud_notice.clone().unwrap(),&mut cmds,env);
             if ctx.input(|i|i.pointer.any_pressed()&&i.pointer.interact_pos().is_some_and(|p|!rect.contains(p)&&!notice_rect.is_some_and(|r|r.contains(p)))){self.notice_details=false;}
         }
         let pet_alpha=self.pet_a*(1.0-smoothstep(0.0,0.3,pc));

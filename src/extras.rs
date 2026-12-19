@@ -752,15 +752,16 @@ impl App {
         if !self.notification_apps.observe(&id,&app) || !self.settings.notifications{return;}
         let unread=client.map(|client|unread.filter(|u|u.source==client && u.pid!=0).unwrap_or(crate::app::Unread::of(client)));
         if let Some(unread)=unread{self.mark_messenger(unread.source,unread.pid,unread.window);}
+        let duration=f64::from(self.settings.notification_duration_ds)/10.0;
         self.notification_bell_at=self.t;
-        self.notification_bell_until=self.t+4.5;
+        self.notification_bell_until=self.t+duration;
         let title=app.chars().filter(|c|!c.is_control()).take(80).collect();
         let body=if self.settings.notification_preview {
             let mut text=body.chars().filter(|c|!c.is_control()).take(300).collect::<String>();
             if let Some(code)=crate::otp::extract("",&text,&[]) {text=crate::mail_privacy::mask(&text,&code.text);}
             text
         }else{crate::tr!("收到新通知 · 内容已隐藏", "New notification · Preview hidden").into()};
-        self.enqueue_alert(Alert{source:AlertSource::External(id),title,body,page:usize::MAX,at:self.t,duration:4.5,bluetooth:None,meeting:None,unread},false);
+        self.enqueue_alert(Alert{source:AlertSource::External(id),title,body,page:usize::MAX,at:self.t,duration,bluetooth:None,meeting:None,unread},false);
     }
     pub fn reveal_messenger_notice(&mut self,unread:crate::app::Unread){
         if !unread.source.adapter().dismiss_unread || !self.pending_messengers.contains(&unread){return;}
@@ -815,11 +816,11 @@ impl App {
         if clicked {self.touch_consume_notice_click();}
         clicked
     }
-    pub(crate) fn draw_notice(&mut self, c:&Card,panel:Rect,a:&Alert,_cmds:&mut Vec<Cmd>){
+    pub(crate) fn draw_notice(&mut self, c:&Card,panel:Rect,a:&Alert,_cmds:&mut Vec<Cmd>,_env:&crate::app::Env){
         let nc=c.clipped(0.0,0.0,panel.width(),panel.height());
         #[cfg(windows)]
         if let AlertSource::Plugin { source, id } = &a.source {
-            self.draw_plugin_notice_banner(&nc, a, source, id, _cmds);
+            self.draw_plugin_notice_banner(&nc, a, source, id, _cmds, _env);
             return;
         }
         if let AlertSource::MailCode(account,uid)=&a.source {
@@ -977,7 +978,7 @@ impl App {
                     }else if a.page<6{
                         self.show_page(a.page);
                         if a.page==4 {
-                            let order=self.todos.display_order(&self.today);
+                            let order=self.todo_order(&self.today);
                             if let Some(index)=order.iter().position(|&i|self.todos.items[i].text==a.body && !self.todos.items[i].done_for(&self.today)){
                                 self.todo_first=index;
                             }
@@ -2292,7 +2293,7 @@ pub(crate) fn settings_search_items(tab: usize) -> &'static [(Target, SettingsTe
             (Target::Feishu, ("飞书", "Feishu"), NO_SEARCH_ALIAS),
             (Target::DingTalk, ("钉钉", "DingTalk"), NO_SEARCH_ALIAS),
             (Target::QqApps, ("QQ 与其他应用", "QQ and Other Apps"), NO_SEARCH_ALIAS),
-            (Target::NotificationText, ("显示通知正文", "Show Notification Text"), NO_SEARCH_ALIAS),
+            (Target::NotificationText, ("显示通知正文", "Show Notification Text"), ("通知时长|通知显示时长|外部通知时长","Notification duration|Banner duration")),
         ],
         7 => &[
             (Target::VerificationOnly, ("仅提醒验证码邮件", "Only Alert for Verification Codes"), NO_SEARCH_ALIAS),
@@ -4322,6 +4323,11 @@ impl App {
                                     });
                                 }));
                                 settings_search_focus::row(ui, Target::NotificationText, |ui| sub(ui,crate::tr!("显示通知正文", "Show Notification Text"),crate::tr!("适用于 QQ、Windows 通知和本机接入；屏幕共享时建议关闭", "Applies to QQ, Windows notifications, and local integrations. Turn off when sharing your screen."),&mut self.settings.notification_preview));
+                                settings_control_row_right(ui,crate::tr!("外部通知时长","Banner duration"),|ui|{
+                                    settings_segmented(ui,&mut self.settings.notification_duration_ds,&[
+                                        (45,crate::tr!("4.5 秒","4.5 s")),(80,crate::tr!("8 秒","8 s")),(120,crate::tr!("12 秒","12 s"))
+                                    ],63.0);
+                                });
                                 // 收到过通知的应用可能有几十个：默认收起，展开后用可点选的标签排成几行，不再一应用一行。
                                 let before_apps=self.notification_apps.items.clone();
                                 let total=self.notification_apps.items.len();

@@ -1173,6 +1173,21 @@ impl App {
         }
     }
 
+    pub(crate) fn todo_order(&self, today:&str)->Vec<usize> {
+        if !self.settings.todo_sort_by_due { return self.todos.display_order(today); }
+        // 只调整本地待办的视图。重复待办的存档日期是首次设置时间，今天只比较时分。
+        let mut order:Vec<_>=(0..self.todos.items.len()).collect();
+        order.sort_by_cached_key(|&i| {
+            let item=&self.todos.items[i];
+            if item.done_for(today) { return (3, "", ""); }
+            if !item.scheduled_on(today) { return (2, "", ""); }
+            if let Some((day,time))=item.due.as_deref().and_then(|due|due.split_once(' ')) {
+                (0, if item.is_repeating() {today} else {day}, time)
+            } else { (1, "", "") }
+        });
+        order
+    }
+
     pub(crate) fn page_todo(&mut self, c: &Card, env: &Env, _cmds: &mut Vec<Cmd>) {
         let glassy = self.glassy();
         let bounds = TODO_LIST_RECT;
@@ -1227,7 +1242,16 @@ impl App {
         }
 
         // 今天未完成优先，已完成沉底；不在今天的重复待办变暗显示、不能勾选。
-        let mut order = self.todos.display_order(&env.today);
+        let by_time=self.settings.todo_sort_by_due;
+        let (sort, face)=capsule(&button,39.0,103.0,74.0,18.0,"todo-sort",theme::BTN,theme::BTN_HOVER);
+        let label=if by_time {crate::tr!("提醒时间","Due time")} else {crate::tr!("原始顺序","Original")};
+        face.centered_text(76.0,112.0,label,size::SMALL,W::Regular,if by_time {theme::GREEN} else {theme::WHITE},H::Center);
+        if sort.on_hover_text(crate::tr!("切换本机待办排序，已完成的仍在最后", "Change the local task order. Completed tasks stay last.")).clicked() {
+            self.settings.todo_sort_by_due=!by_time;
+            self.settings.save();
+            self.todo_first=0;
+        }
+        let mut order = self.todo_order(&env.today);
         order.extend(local_count..local_count + synced_count);
         let mut top = 55.0;
         let cap = 3;
@@ -1341,6 +1365,7 @@ impl App {
             let delete = c.hit(353.0, y - 9.0, 17.0, 18.0, ("todo-delete", i)).on_hover_text(crate::tr!("删除待办", "Delete task"));
             paint::close(c, 361.5, y, 2.4, theme::GRAY);
             let mut edit_details = false;
+            let mut move_to = None;
             title.context_menu(|ui| {
                 if let Some(path) = &item.source_image {
                     if ui.button(crate::tr!("定位原图", "Locate image")).clicked() {
@@ -1350,10 +1375,28 @@ impl App {
                 }
                 if ui.button(crate::tr!("编辑与提醒…", "Edit task and reminder…")).clicked() { edit_details = true; ui.close_menu(); }
                 if ui.button(crate::tr!("取消提醒", "Remove reminder")).clicked() { self.todos.items[i].due = None; self.todos.save(); ui.close_menu(); }
-                if item.source_image.is_some() {
-                    self.shelf_menu_rect=Some(egui::Frame::menu(ui.style()).widget_rect(ui.min_rect()));
+                if can_edit && !by_time && self.task_dialog.is_none() {
+                    for (neighbor,label) in [(index.checked_sub(1),crate::tr!("上移","Move up")),
+                        (Some(index+1),crate::tr!("下移","Move down"))] {
+                        let Some(&other)=neighbor.and_then(|n|order.get(n)) else {continue;};
+                        let Some(next)=self.todos.items.get(other) else {continue;};
+                        if next.done_for(&env.today)!=checked || next.scheduled_on(&env.today)!=today_item {continue;}
+                        if ui.button(label).clicked() {
+                            move_to=Some(other);
+                            ui.close_menu();
+                        }
+                    }
                 }
+                self.shelf_menu_rect=Some(egui::Frame::menu(ui.style()).widget_rect(ui.min_rect()));
             });
+            if let Some(other)=move_to {
+                self.todos.items.swap(i,other);
+                if self.todos.try_save().is_err() {
+                    self.todos.items.swap(i,other);
+                    self.say(crate::tr!("排序保存失败，请重试","Could not save task order. Try again."));
+                }
+                break;
+            }
             if can_edit && (reminder_clicked || edit_details) {
                 self.cancel_edit();
                 self.todo_input_rect = None;
@@ -1371,7 +1414,15 @@ impl App {
                 self.todos.save();
                 break;
             }
-            if self.editing.is_none() && check.clicked() && !check.double_clicked() {
+            if self.editing.is_none() && check.clicked() {
+                // 只拦截同一位置的连点，刚切换排序或勾选另一行不应吞掉本次点击。
+                let last=egui::Id::new("todo-last-toggle");
+                let repeated=ctx.data_mut(|data|{
+                    let previous=data.get_temp::<(f64,Pos2)>(last);
+                    data.insert_temp(last,(self.t,check.rect.center()));
+                    previous.is_some_and(|(when,point)|self.t-when<0.5 && check.rect.contains(point))
+                });
+                if repeated && check.double_clicked() { top+=height; continue; }
                 if !today_item {
                     self.say(crate::tr!("{repeat}的待办，今天不用做", "Not due today ({repeat})"; repeat=crate::model::repeat_label(item.repeat)));
                 } else {

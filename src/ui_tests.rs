@@ -6992,6 +6992,70 @@ fn todo_wrap_can_scroll_to_the_last_double_line_item() {
 }
 
 #[test]
+fn todo_reminder_sort_is_stable_and_keeps_repeating_tasks_on_the_current_day() {
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    let today="2026-10-28";
+    let items=vec![None,Some("2026-10-29 07:00"),Some("2026-10-28 15:00"),Some("2021-05-01 16:20"),
+        Some("2026-10-28 15:00"), Some("2026-10-27 18:01"),Some("2026-01-01 01:01"),Some("2026-01-01 01:02")];
+    h.app.todos.items=items.into_iter().enumerate().map(|(index,due)|crate::model::TodoItem {
+        due:due.map(str::to_owned),..crate::model::TodoItem::new(index.to_string())
+    }).collect();
+    h.app.todos.items[3].repeat=crate::model::REPEAT_ALL;
+    h.app.todos.items[6].repeat=1;
+    h.app.todos.items[7].toggle(today);
+    let before=h.app.todos.serialize();
+    assert_eq!(h.app.todo_order(today),vec![0,1,2,3,4,5,6,7]);
+    h.app.settings.todo_sort_by_due=true;
+    assert_eq!(h.app.todo_order(today),vec![5,2,4,3,1,0,6,7]);
+    assert_eq!(h.app.todos.serialize(),before);
+}
+
+#[test]
+fn todo_reminder_sort_switch_targets_the_correct_item_after_sorting() {
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.app.todos.items=["没时间","明天","今天"].into_iter().map(crate::model::TodoItem::new).collect();
+    h.app.todos.items[1].due=Some("2099-06-02 16:00".into());
+    h.app.todos.items[2].due=Some("2099-06-01 16:00".into());
+    h.app.show_page(4);
+    h.hover(H::local(220.,68.),1.);
+    h.click(H::local(70.,112.));
+    h.frame(vec![]);
+    assert!(h.app.settings.todo_sort_by_due && crate::model::Settings::load().todo_sort_by_due);
+    h.click(H::local(136.,64.5));
+    assert!(h.app.todos.items[2].done_on.is_some());
+    assert!(h.app.todos.items[0].done_on.is_none());
+    h.click(H::local(70.,112.));
+    assert!(!h.app.settings.todo_sort_by_due);
+}
+
+#[test]
+fn todo_manual_move_keeps_reminders_with_their_tasks_and_preserves_groups() {
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.app.todos.items=["第一件","已完成","第二件"].into_iter().map(crate::model::TodoItem::new).collect();
+    h.app.todos.items[1].done_on=Some("2026-10-20".to_owned());
+    h.app.todos.items[2].due=Some("2099-01-10 09:00".to_owned());
+    h.app.show_page(4);
+    h.hover(H::local(200.,72.),1.);
+    let id = egui::Id::new(("card", true, ("todo", 2usize, "第二件")));
+    let pos=h.ctx.read_response(id).unwrap().rect.center();
+    h.hover(pos,0.2);
+    for pressed in [true,false] {
+        h.frame(vec![egui::Event::PointerButton{pos,button:egui::PointerButton::Secondary,pressed,modifiers:Default::default()}]);
+    }
+    h.hover(pos,0.3);
+    h.click_text("上移");
+    h.frame(vec![]);
+    let list=crate::model::TodoList::load();
+    assert_eq!(list.items[0].text,"第二件");
+    assert_eq!(list.items[0].due.as_deref(),Some("2099-01-10 09:00"));
+    assert!(list.items[1].done_on.is_some());
+    assert_eq!(list.items[2].text,"第一件");
+}
+
+#[test]
 fn todo_completed_items_move_down_and_undo_restores_the_original_order(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
     h.app.todos.items=["已完成甲","待做甲","周一重复","已完成乙","每日待办"].into_iter().map(crate::model::TodoItem::new).collect();
@@ -11094,6 +11158,60 @@ fn compact_canvas_preserves_panel_and_notice_pixels(){
             assert_eq!(draw(1280.0,page,notice),draw(960.0,page,notice),"缩减透明余量不能改变页面 {page:?} 和通知 {notice} 的像素");
         }
     }
+}
+
+#[cfg(all(windows,feature="sdk-js"))]
+#[test]
+fn script_notice_opens_only_its_enabled_page_with_preview_and_explicit_opt_in() {
+    use crate::plugin_notice::{Completion,Event};
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let id="example.sticky-notes";
+    for (enabled,preview,open_page,body,expected) in [
+        (true,true,true,"有新便签",true),(false,true,true,"有新便签",false),
+        (true,false,true,"有新便签",false),(true,true,false,"有新便签",false),(true,true,true,"",false)
+    ] {
+        let mut h=H::new();
+        h.app.settings.pet=false;
+        h.app.settings.notifications=true;
+        h.app.settings.notification_preview=preview;
+        h.app.plugins.install(std::path::Path::new("spike/examples/sticky-notes/plugin.json")).unwrap();
+        h.app.plugins.enable(id,true).unwrap();
+        h.app.plugins.set_status_page_enabled(id,enabled).unwrap();
+        h.app.receive_plugin_notice(Event::Completed(Completion{
+            source:format!("sdk:{id}"),name:"便签".into(),id:"one".into(),session:None,markdown:body.into(),
+            title:Some("提醒".into()),icon:None,open_page,action_label:None,interaction:None,
+        }));
+        h.hover(Pos2::new(2.0,WIN_H-2.0),0.6);
+        let visible=|h:&H,label:&str|h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()==label));
+        assert_eq!(visible(&h,"打开插件"),expected);
+        if expected {
+            h.click_text("打开插件");
+            assert!(h.app.open && h.app.is_plugin_status_page() && !h.app.plugin_notice_detail_open());
+            assert!(h.app.notice.is_none());
+        } else {
+            assert!(!h.app.is_plugin_status_page());
+            assert_eq!(visible(&h,"查看详情"),preview && !body.is_empty());
+        }
+    }
+}
+
+#[test]
+fn external_notice_duration_respects_settings_without_exposing_hidden_previews() {
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();h.frame(vec![]);
+    h.app.settings.read_notifications=true;
+    h.app.settings.notification_duration_ds=80;
+    h.app.receive_notification("测试".into(),"external.test".into(),"隐藏内容".into());
+    h.app.tick_alerts();
+    assert!(!h.app.notice.as_ref().unwrap().body.contains("隐藏内容"));
+    h.app.t+=6.;
+    h.app.tick_alerts();
+    assert!(h.app.notice.is_some());
+    h.app.t+=2.01;
+    h.app.tick_alerts();
+    assert!(h.app.notice.is_none());
+    h.app.settings.save();
+    assert_eq!(crate::model::Settings::load().notification_duration_ds,80);
 }
 
 #[test]
