@@ -110,8 +110,8 @@ impl RelayIcon {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Config {pub enabled:bool, pub compact:bool, pub selected:String, pub accounts:Vec<Account>, pub colors:HashMap<String,Accent>, pub(crate) relay_icons:HashMap<String,RelayIcon>}
-impl Default for Config {fn default()->Self {Self{enabled:true,compact:true,selected:String::new(),accounts:vec![],colors:HashMap::new(),relay_icons:HashMap::new()}}}
+pub struct Config {pub enabled:bool, pub compact:bool, pub relay_decimals:u8, pub selected:String, pub accounts:Vec<Account>, pub colors:HashMap<String,Accent>, pub(crate) relay_icons:HashMap<String,RelayIcon>}
+impl Default for Config {fn default()->Self {Self{enabled:true,compact:true,relay_decimals:4,selected:String::new(),accounts:vec![],colors:HashMap::new(),relay_icons:HashMap::new()}}}
 impl Config {
     pub fn load()->Self {
         let path=crate::model::config_dir().join("ai-quota.json");
@@ -128,12 +128,12 @@ impl Config {
             let icon=RelayIcon::ALL.into_iter().find(|icon|icon.key()==key && *icon!=RelayIcon::Key)?;
             Some((a.id.clone(),icon))
         }).collect();
-        Self{enabled:v["enabled"].as_bool().unwrap_or(true),compact:v["compact"].as_bool().unwrap_or(true),selected:v["selected"].as_str().unwrap_or_default().into(),accounts,colors,relay_icons}
+        Self{enabled:v["enabled"].as_bool().unwrap_or(true),compact:v["compact"].as_bool().unwrap_or(true),relay_decimals:v["relay_decimals"].as_u64().filter(|n|*n<=4).unwrap_or(4) as u8,selected:v["selected"].as_str().unwrap_or_default().into(),accounts,colors,relay_icons}
     }
     fn json(&self)->Value {
         let colors:serde_json::Map<String,Value>=self.colors.iter().map(|(id,color)|(id.clone(),json!(color.key()))).collect();
         let relay_icons:serde_json::Map<String,Value>=self.relay_icons.iter().map(|(id,icon)|(id.clone(),json!(icon.key()))).collect();
-        json!({"enabled":self.enabled,"compact":self.compact,"selected":self.selected,"colors":colors,"relay_icons":relay_icons,"accounts":self.accounts.iter().map(|a|json!({"id":a.id,"provider":a.provider.name(),"alias":a.alias,"source":a.source,"slot":a.slot,"enabled":a.enabled,"pinned":a.pinned})).collect::<Vec<_>>()})
+        json!({"enabled":self.enabled,"compact":self.compact,"relay_decimals":self.relay_decimals,"selected":self.selected,"colors":colors,"relay_icons":relay_icons,"accounts":self.accounts.iter().map(|a|json!({"id":a.id,"provider":a.provider.name(),"alias":a.alias,"source":a.source,"slot":a.slot,"enabled":a.enabled,"pinned":a.pinned})).collect::<Vec<_>>()})
     }
     pub(crate) fn relay_icon(&self, account:&Account)->RelayIcon {
         if account.provider.relay() {self.relay_icons.get(&account.id).copied().unwrap_or_default()}
@@ -753,6 +753,19 @@ fn fetch_subscription_at(agent:&ureq::Agent,account:&Account,url:&str)->Result<S
         let(tx,rx)=mpsc::channel();let service=Service{workers:HashMap::new(),results:tx.clone(),rx};
         tx.send((a,Ok(Snapshot::default()))).unwrap();tx.send((current,Err("current response".into()))).unwrap();
         let event=service.try_recv(&c).unwrap();assert_eq!(event.result.unwrap_err(),"current response");assert!(service.try_recv(&c).is_none());
+    }
+
+    #[test]
+    fn pinned_relay_decimals_round_trip_and_preserve_legacy_precision(){
+        for digits in 0..=4 {
+            let config=Config::from_json(&json!({"relay_decimals":digits}));
+            assert_eq!(config.json()["relay_decimals"],digits);
+            assert_eq!(Config::from_json(&config.json()),config);
+        }
+        for value in [json!({}),json!({"relay_decimals":-1}),json!({"relay_decimals":256})] {
+            assert_eq!(Config::from_json(&value),Config::default());
+            assert_eq!(Config::from_json(&value).json()["relay_decimals"],4);
+        }
     }
 
     #[test]
