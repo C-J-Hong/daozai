@@ -16,7 +16,10 @@ use windows::Win32::Foundation::{
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
-use windows::Win32::Graphics::Dxgi::{IDXGIDevice, DXGI_ERROR_ACCESS_LOST};
+use windows::Win32::Graphics::Dxgi::{
+    IDXGIDevice, DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_NOT_CURRENTLY_AVAILABLE, DXGI_ERROR_NOT_FOUND,
+    DXGI_ERROR_SESSION_DISCONNECTED,
+};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::WinRT::Direct3D11::{
     CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess,
@@ -292,15 +295,21 @@ impl Backdrop {
             self.plate = None;
         }
         if self.source.is_none() {
-            let source = if self.wgc_monitor == Some(monitor) {
-                Wgc::new(monitor).map(Source::Wgc)
-            } else {
-                Source::new(monitor)
-            }.map_err(|err| format!("启动材质底片：{err}"))?;
-            if matches!(source, Source::Wgc(_)) {
-                self.wgc_monitor = Some(monitor);
+            if self.wgc_monitor != Some(monitor) {
+                match Duplication::new(monitor) {
+                    Ok(source) => {
+                        log(&format!("DXGI 底片已启动：{:?}", monitor.bounds));
+                        self.source = Some(Source::Dxgi(source));
+                    }
+                    Err(error) if self.wait_for_dxgi(error.code(), now) => return Ok(()),
+                    Err(error) => log(&format!("DXGI 底片不可用，改用 WGC：{error}")),
+                }
             }
-            self.source = Some(source);
+            if self.source.is_none() {
+                let source = Wgc::new(monitor).map_err(|err| format!("启动材质底片：{err}"))?;
+                self.wgc_monitor = Some(monitor);
+                self.source = Some(Source::Wgc(source));
+            }
             self.waiting_since = None;
             self.saw_rejected_frame = false;
         }
@@ -326,6 +335,18 @@ impl Backdrop {
         };
         self.apply_sample(geometry, now, raw);
         Ok(())
+    }
+
+    fn wait_for_dxgi(&mut self, code: windows::core::HRESULT, now: Instant) -> bool {
+        // 切屏或录屏程序短暂占用时先重试两次，避免一次失败就长期切到带系统边框的 WGC。
+        if self.retry_delay >= Duration::from_secs(1)
+            || !matches!(code, DXGI_ERROR_ACCESS_LOST | DXGI_ERROR_NOT_FOUND
+                | DXGI_ERROR_NOT_CURRENTLY_AVAILABLE | DXGI_ERROR_SESSION_DISCONNECTED)
+        {
+            return false;
+        }
+        self.retry(now);
+        true
     }
 
     fn apply_sample(&mut self, geometry: Geometry, now: Instant, raw: Option<Vec<u8>>) {
@@ -480,19 +501,6 @@ enum Source {
 }
 
 impl Source {
-    fn new(monitor: Monitor) -> windows::core::Result<Self> {
-        match Duplication::new(monitor) {
-            Ok(source) => {
-                log(&format!("DXGI 底片已启动：{:?}", monitor.bounds));
-                Ok(Self::Dxgi(source))
-            }
-            Err(error) => {
-                log(&format!("DXGI 底片不可用，改用 WGC：{error}"));
-                Wgc::new(monitor).map(Self::Wgc)
-            }
-        }
-    }
-
     fn monitor(&self) -> Monitor {
         match self {
             Self::Dxgi(source) => source.monitor,
@@ -870,6 +878,24 @@ mod tests {
             .capture(geometry)
             .unwrap()
             .is_none());
+    }
+
+    #[test]
+    fn transient_dxgi_startup_retries_are_bounded_and_reset_after_a_good_frame() {
+        let mut backdrop = Backdrop::default();
+        let now = Instant::now();
+        assert!(!backdrop.wait_for_dxgi(windows::Win32::Graphics::Dxgi::DXGI_ERROR_UNSUPPORTED, now));
+        assert_eq!(backdrop.retry_at(), None);
+        assert!(backdrop.wait_for_dxgi(DXGI_ERROR_NOT_CURRENTLY_AVAILABLE, now));
+        let second = now + Duration::from_millis(500);
+        assert_eq!(backdrop.retry_at(), Some(second));
+        assert!(backdrop.wait_for_dxgi(DXGI_ERROR_ACCESS_LOST, second));
+        let third = second + Duration::from_secs(1);
+        assert_eq!(backdrop.retry_at(), Some(third));
+        assert!(!backdrop.wait_for_dxgi(DXGI_ERROR_NOT_CURRENTLY_AVAILABLE, third));
+        backdrop.apply_sample(geometry(), third, Some(plate(geometry()).bgra));
+        assert!(backdrop.wait_for_dxgi(DXGI_ERROR_NOT_FOUND, third));
+        assert_eq!(backdrop.retry_at(), Some(third + Duration::from_millis(500)));
     }
 
     #[test]
