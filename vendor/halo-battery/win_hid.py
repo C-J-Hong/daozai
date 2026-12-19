@@ -310,7 +310,9 @@ class WindowsHid:
                 eweadn_103d_verified = (vid_pid == (0x372E, 0x103D) and usage == (0xFF00, 1)
                     and feature_len == 64 and _report_verified(dll, preparsed, 2, 3, 64))
                 vgn_falcon3_verified = (vid_pid == (0x391D, 0x1A2A) and usage == (0xFFA0, 2)
-                    and io_lengths == (33, 33) and _report_pair_verified(dll, preparsed, 0xA0, 33))
+                    and ((io_lengths == (33, 33) and _report_pair_verified(dll, preparsed, 0xA0, 33))
+                         or (interface == 0 and io_lengths == (64, 64)
+                             and _report_pair_verified(dll, preparsed, 0xA1, 64, output_id=0xA0))))
                 hecate_g5_max_verified = (vid_pid == (0x35BB, 0xA00B) and usage == (0xFF02, 2)
                     and 8 <= in_len <= 512 and 5 <= out_len <= 512
                     and _report_verified(dll, preparsed, 0, 0xD0, in_len)

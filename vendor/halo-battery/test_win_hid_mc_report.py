@@ -79,6 +79,7 @@ class WinHidMcReportTest(unittest.TestCase):
             ((0x054C, 0x0ECC, 0xFF01, 0x20, 64, 0, 64), "", 1, "sony_pulse_explore_verified", 2),
             ((0x372E, 0x103D, 0xFF00, 1, 0, 0, 64), "", 1, "eweadn_103d_verified", 2),
             ((0x391D, 0x1A2A, 0xFFA0, 2, 33, 33, 0), "", 1, "vgn_falcon3_verified", 1),
+            ((0x391D, 0x1A2A, 0xFFA0, 2, 64, 64, 0), "", 0, "vgn_falcon3_verified", 0),
             ((0x3654, 0x6901, 0xFF02, 2, 65, 65, 0), "", 3, "darkrim_shadow_verified", 1),
             ((0x35BB, 0xA00B, 0xFF02, 2, 16, 8, 0), "", 3, "hecate_g5_max_verified", 0),
             ((0x320F, 0x5088, 0xFF1C, 0x92, 64, 64, 0), "VXE V87", 1, "vxe_v87_report_verified", 1),
@@ -96,6 +97,12 @@ class WinHidMcReportTest(unittest.TestCase):
         dev = FakeHidMetadata(**caps, report_results={0: (0, 0), (0, 12): (HIDP_STATUS_SUCCESS, 12)})
         self.assertEqual(self.metadata(dev, product="AULA Receiver")["aula_hx_input_id"], 12)
         self.assertIsNone(self.metadata(dev, product="AULA Wired Mouse")["aula_hx_input_id"])
+
+    def test_falcon3_explorer_requires_matching_report_ids_on_interface_zero(self):
+        caps = dict(vid=0x391D, pid=0x1A2A, page=0xFFA0, usage=2, input_length=64, output_length=64)
+        for iface, blocked in ((1, {}), (0, {(0, 0xA1): (0, 0)}), (0, {(1, 0xA0): (0, 0)})):
+            dev = FakeHidMetadata(**caps, report_results=blocked)
+            self.assertFalse(self.metadata(dev, interface=iface)["vgn_falcon3_verified"])
 
     def test_alternate_mouse_receiver_preserves_keyboard_and_other_mouse_identity(self):
         for product, expected in (("MCHOSE A7 V3 Ultra+", True), ("MCHOSE K5 Ultra", False),
