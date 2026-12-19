@@ -289,7 +289,7 @@ impl Dock {
 
 /// 岛体大小（百分比）的范围与步进。
 pub const ISLAND_SIZE_MIN: u32 = 80;
-pub const ISLAND_SIZE_MAX: u32 = 140;
+pub const ISLAND_SIZE_MAX: u32 = 300;
 pub const ISLAND_SIZE_STEP: u32 = 5;
 /// 水平位置：-100 = 最左，0 = 居中，100 = 最右（按可移动范围的百分比）。
 pub const ISLAND_OFFSET_MAX: i32 = 100;
@@ -1627,7 +1627,10 @@ mod tests {
     fn island_appearance_values_are_normalized() {
         assert_eq!(island_size_value(100), 100);
         assert_eq!(island_size_value(10), ISLAND_SIZE_MIN);
-        assert_eq!(island_size_value(999), ISLAND_SIZE_MAX);
+        assert_eq!(island_size_value(999), 300);
+        assert_eq!(island_size_value(140), 140);
+        assert_eq!(island_size_value(297), 295);
+        assert_eq!(island_size_value(298), 300);
         assert_eq!(island_size_value(113), 115);
         assert_eq!(island_size_value(112), 110);
         for skin in Skin::ALL { assert_eq!(Skin::parse(skin.key()), skin); }

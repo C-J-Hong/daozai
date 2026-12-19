@@ -738,8 +738,6 @@ impl eframe::App for Shell {
         }
         if self.media_fast_until.is_some_and(|until|Instant::now()>=until){self.media_fast_until=None;}
         self.media_enabled.set_interval(if self.media_fast_until.is_some(){smtc::POLL_FAST}else{self.app.media_poll_interval()});
-        // 设置里改了岛体大小：下一帧起主窗口按新倍率栅格化，定位逻辑随像素比变化同步调整画布。
-        #[cfg(windows)] eframe::set_root_viewport_scale(self.app.settings.island_scale());
         #[cfg(windows)]
         let foreground_changed=self.native.as_mut().is_some_and(|window|window.take_foreground_change());
         #[cfg(windows)]
@@ -787,7 +785,10 @@ impl eframe::App for Shell {
         #[cfg(windows)]
         let display=daozai::display_layout::selected(&self.app.displays,self.app.island_display_id());
         #[cfg(windows)]
+        let island_scale=display.map_or_else(||self.app.settings.island_scale(),|d|self.app.island_scale_on(d,ctx.zoom_factor()));
+        #[cfg(windows)]
         {
+            eframe::set_root_viewport_scale(island_scale);
             let period=display.map_or(daozai::display_layout::DEFAULT_INTERACTION_INTERVAL,|d|d.interaction_interval());
             let capture_start=_frame.interactive_frame_start;
             let previous_capture=std::mem::replace(&mut self.had_interactive_capture,capture_start.is_some());
@@ -817,7 +818,7 @@ impl eframe::App for Shell {
             self.placement_scale=ctx.pixels_per_point();
             let moving_display=self.placed && (self.app.dragging_position() || self.placement_key.0!=placement_key.0);
             self.placement_key=placement_key;
-            let scale=display.filter(|_|moving_display).map_or(self.placement_scale,|d|d.scale(self.app.settings.island_scale()*ctx.zoom_factor()));
+            let scale=display.filter(|_|moving_display).map_or(self.placement_scale,|d|d.scale(island_scale*ctx.zoom_factor()));
             if bounds.is_some_and(|b|self.native.as_mut().is_some_and(|w|w.place_on_display(scale,b,offset,self.app.settings.dock,shift,self.horizontal_width))) {
                 self.placed_bounds=bounds;
                 if !self.placed {

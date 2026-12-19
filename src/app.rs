@@ -2987,6 +2987,21 @@ impl App {
         (self.resident_limit() / self.resident.target.width).min(1.0) * self.resident_squeeze()
     }
 
+    /// 按目标尺寸适配工作区，避免展开动画每帧换倍率、重建字形图集。
+    pub fn island_scale_on(&self,display:&crate::display_layout::Display,zoom:f32)->f32 {
+        let work=display.work;
+        let width=(work.right-work.left) as f32;
+        let height=(work.bottom-work.top) as f32;
+        if width<=0.0 || height<=0.0 {return self.settings.island_scale();}
+        let dpi=display.scale(zoom);
+        let mut scale=self.settings.island_scale().min(width/(2.0*crate::display_layout::ISLAND_HALF_EXTENT*dpi));
+        if self.open {
+            let margin=if self.side() {2.0*(FLARE+4.0)} else {PILL_GAP+2.0};
+            scale=scale.min(height/((self.h.target+margin)*dpi));
+        }
+        scale.max(0.5)
+    }
+
     pub fn requested_horizontal_width(&self) -> f32 {
         let native=if !self.side()&&!self.wireless_resident().is_empty() {
             (self.resident.target.width+32.0+self.unread_stack_len(true)).max(WIN_W)
@@ -4220,7 +4235,7 @@ impl App {
 
     pub(crate) fn resident_limit(&self)->f32 {
         let limit = if self.side() {
-            crate::side_dock::SIDE_H - 24.0
+            self.screen.map_or(crate::side_dock::SIDE_H, |screen| screen.height().min(crate::side_dock::SIDE_H)) - 24.0
         } else {
             self.screen.map_or(self.horizontal_width, |screen| screen.width().min(self.horizontal_width)) - 32.0
         };
@@ -4626,7 +4641,7 @@ impl App {
                 let zoom=self.settings.island_scale()*ctx.zoom_factor();
                 let target=crate::display_layout::drag_target(&self.displays,active,point,zoom);
                 crossed=target.id!=active.id;
-                let scale=target.scale(zoom);
+                let scale=target.scale(self.island_scale_on(target,ctx.zoom_factor())*ctx.zoom_factor());
                 let b=target.dock_bounds(self.dock(),self.settings.avoids_top_bar());
                 if self.dock()!=model::Dock::Bottom {bottom_inset=(b.bottom-target.bottom_edge()) as f32/scale;}
                 geometry=Some((Vec2::new((point.0-b.left) as f32,(point.1-b.top) as f32)/scale,

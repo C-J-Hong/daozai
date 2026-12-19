@@ -1023,7 +1023,7 @@ fn resized_font_atlases_stop_reuploading_and_release_unused_sizes(){
         outputs
     };
     for settings in [false,true,false] {
-        for ppp in [1.0,1.4,1.2,0.8,1.4,1.0] {
+        for ppp in [1.0,1.4,1.2,0.8,3.0,3.75,4.5,1.4,1.0] {
             for _ in 0..3{frame(ppp,settings);}
             let start=std::time::Instant::now();let mut bytes=0usize;
             for _ in 0..60 {for output in frame(ppp,settings){
@@ -1034,6 +1034,10 @@ fn resized_font_atlases_stop_reuploading_and_release_unused_sizes(){
             let textures=ctx.tex_manager();let textures=textures.read();
             let fonts=textures.allocated().filter(|(_,meta)|meta.name.starts_with("egui_font_texture")).count();
             assert!(fonts<=if settings&&ppp!=1.0{2}else{1},"旧倍率的字体贴图应释放：{fonts}");
+            if !settings && ppp>=3.0 {
+                let bytes:usize=textures.allocated().filter(|(_,meta)|meta.name.starts_with("egui_font_texture")).map(|(_,meta)|meta.bytes_used()).sum();
+                assert!(bytes<=1024*1024,"单行文字不应预载整套高分辨率字形：{bytes} 字节");
+            }
         }
     }
 }
@@ -1081,7 +1085,7 @@ fn enlarged_island_preserves_font_resolution_with_a_separate_settings_window(){
     });
     let mut raster=crate::preview_raster::Raster::new(WIN_W as usize,WIN_H as usize);
     raster.update_textures(&egui::TexturesDelta{set:vec![(egui::TextureId::default(),egui::epaint::ImageDelta::full(h.ctx.fonts(|fonts|fonts.image()),egui::TextureOptions::LINEAR))],..Default::default()});
-    for scale in [1.0,1.2,1.4] {
+    for scale in [1.0,1.2,1.4,2.0,3.0,3.75,4.5] {
         raster.w=(WIN_W*scale) as usize;raster.h=(WIN_H*scale) as usize;raster.buf.resize(raster.w*raster.h,[0.0;4]);
         for frame in 0..3 {
             h.t+=1.0/60.0;
@@ -2072,6 +2076,35 @@ fn island_drag_header(h:&mut H,bounds:crate::display_layout::Bounds,ppp:f32)->Po
     h.shapes.iter().find_map(|shape|match &shape.shape{
         egui::Shape::Text(text) if text.galley.text()=="10月28日 周三"=>Some(text.visual_bounding_rect().center()-screen.min.to_vec2()),_=>None,
     }).expect("展开后的日期应可见")
+}
+
+#[test]
+fn island_size_300_fits_2k_without_changing_the_saved_size() {
+    use crate::{display_layout::{Bounds,Display},model::{Dock,Settings}};
+    let _guard=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.app.settings.island_size=300;
+    h.app.set_page_visible(crate::app::PERFORMANCE_PAGE,true);
+    h.app.settings.save();
+    assert_eq!(Settings::load().island_scale(),3.0);
+    let bounds=Bounds{left:0,top:0,right:2560,bottom:1440};
+    for dpi in [96,120,144] {
+        let work=Bounds{bottom:1440-dpi/2,..bounds};
+        let display=Display{id:"2K".into(),label:String::new(),bounds,work,auto_bottom:0,primary:true,dpi:dpi as u32,refresh_millihertz:60_000};
+        for dock in Dock::ALL {
+            h.app.settings.dock=dock;
+            h.app.show_page(crate::app::FOCUS_PAGE);
+            assert_eq!(h.app.island_scale_on(&display,1.0),3.0);
+            h.app.show_page(crate::app::PERFORMANCE_PAGE);
+            let scale=h.app.island_scale_on(&display,1.0);
+            if dpi==96 {assert_eq!(scale,3.0);}
+            let ppp=display.scale(scale);
+            let mut screen=Rect::NOTHING;
+            for _ in 0..70 {screen=island_drag_frame(&mut h,work,ppp,None,None);}
+            assert!(screen.expand(1.0).contains_rect(h.hit),"{dock:?} {dpi} DPI: {:?} 超出 {screen:?}",h.hit);
+            assert_eq!(h.app.settings.island_size,300);
+        }
+    }
 }
 
 #[test]
@@ -10598,14 +10631,18 @@ fn avoidance_picker_add_remove_and_save() {
 
 #[test]
 fn six_minutes_without_interaction_do_not_restart_static_animation_or_grow_textures(){
-    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
-    h.app.settings.pet=false;h.app.water.remind=false;
-    for _ in 0..120{h.frame(vec![]);}
-    let textures=h.ctx.tex_manager().read().num_allocated();
-    for second in 3..=363 {
-        h.t=second as f64;h.system_idle=Some(second as f64);h.frame(vec![]);
-        assert!(!h.animating,"空闲到第 {second} 秒不应重新进入连续动画");
-        assert_eq!(h.ctx.tex_manager().read().num_allocated(),textures,"空闲纹理数不能持续增长");
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    for scale in [1.0,3.0] {
+        let mut h=H::new();
+        h.app.settings.pet=false;h.app.water.remind=false;
+        h.ctx.set_zoom_factor(scale);
+        for _ in 0..120{h.frame(vec![]);}
+        let textures=h.ctx.tex_manager().read().num_allocated();
+        for second in 3..=363 {
+            h.t=second as f64;h.system_idle=Some(second as f64);h.frame(vec![]);
+            assert!(!h.animating,"空闲到第 {second} 秒不应重新进入连续动画");
+            assert_eq!(h.ctx.tex_manager().read().num_allocated(),textures,"空闲纹理数不能持续增长");
+        }
     }
 }
 
