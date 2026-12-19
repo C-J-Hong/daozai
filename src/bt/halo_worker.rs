@@ -142,6 +142,22 @@ impl Shared {
                 .devices
                 .retain(|reading| reading.is_recent_sample(snapshot.observed));
             if let Some(previous) = &state.latest {
+                // 只确认型号的回包不能清空有效电量，也不能延长旧读数的有效期。
+                for reading in &mut snapshot.devices {
+                    if reading.level.is_some() || reading.charging.is_some() {
+                        continue;
+                    }
+                    if let Some(last) = previous.devices.iter().find(|last| {
+                        last.level.is_some()
+                            && last.usb_instance == reading.usb_instance
+                            && last.key == reading.key
+                            && last.kind == reading.kind
+                            && last.name == reading.name
+                            && last.is_recent_sample(snapshot.observed)
+                    }) {
+                        *reading = last.clone();
+                    }
+                }
                 let current: BTreeSet<_> = snapshot
                     .devices
                     .iter()
@@ -815,6 +831,68 @@ mod tests {
         assert_eq!(snapshot.devices[0].name, "佐赫 ZH980");
         assert_eq!(snapshot.devices[0].level, None);
         assert_eq!(snapshot.devices[0].charging, None);
+    }
+
+    #[test]
+    fn halo_identity_only_does_not_erase_or_redate_battery() {
+        let worker = Worker { shared: Arc::new(Shared::default()), thread: None };
+        let instance = r"USB\VID_1532&PID_00D7\BASILISK";
+        worker.set_targets(1, vec![Receiver {
+            vid: 0x1532, pid: 0x00D7, usb_instance: instance.into(),
+        }]);
+        let targets = worker.shared.state().targets.as_ref().unwrap().clone();
+        let start = Instant::now();
+        let publish = |at, level: Option<u8>| {
+            let report = json!({
+                "key":"razer:00d7:test", "name":"Razer Basilisk V3 Pro 35K Phantom Green", "kind":"mouse",
+                "level":level, "charging":null, "online":true,
+                "vid":0x1532, "pid":0x00D7, "usb_instance":instance, "fresh":true, "age_ms":0
+            });
+            let snapshot = validate_reply(reply(vec![report]), 4, &targets, at, at).unwrap();
+            worker.shared.publish(&targets, snapshot);
+            worker.snapshot(at).unwrap()
+        };
+        publish(start, Some(67));
+        for seconds in [60, 120] {
+            let snapshot = publish(start + Duration::from_secs(seconds), None);
+            assert_eq!(snapshot.devices.len(), 1);
+            assert_eq!(snapshot.devices[0].level, Some(67));
+            assert_eq!(snapshot.devices[0].sampled_at, Some(start));
+        }
+        let late = start + super::super::FRESH_FOR + Duration::from_secs(1);
+        let expired = publish(late, None);
+        assert_eq!(expired.devices[0].level, None);
+        assert_eq!(expired.devices[0].kind, "mouse");
+        assert_eq!(publish(late, Some(0)).devices[0].level, Some(0));
+    }
+
+    #[test]
+    fn halo_identity_must_match_before_reusing_a_level() {
+        let worker = Worker { shared: Arc::new(Shared::default()), thread: None };
+        worker.set_targets(1, vec![receiver(FIRST), receiver(SECOND)]);
+        let targets = worker.shared.state().targets.as_ref().unwrap().clone();
+        let now = Instant::now();
+        let publish = |rows| {
+            let snapshot = validate_reply(reply(rows), 4, &targets, now, now).unwrap();
+            worker.shared.publish(&targets, snapshot);
+        };
+        let mut identity = reading(Some(FIRST), true, None);
+        identity["level"] = Value::Null;
+        for (field, value) in [
+            ("usb_instance", json!(SECOND)), ("key", json!("mouse2")),
+            ("name", json!("另一只鼠标")), ("kind", json!("keyboard")), ("charging", json!(true)),
+        ] {
+            publish(vec![reading(Some(FIRST), true, None)]);
+            let mut report = identity.clone();
+            report[field] = value;
+            publish(vec![report]);
+            let snapshot = worker.snapshot(now).unwrap();
+            let first = &snapshot.devices[0];
+            assert_eq!(first.level, None, "{field}");
+            if field == "charging" {
+                assert_eq!(first.charging, Some(true));
+            }
+        }
     }
 
     #[test]

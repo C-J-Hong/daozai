@@ -4,11 +4,15 @@
 //! - `anim` / `paint` / `shape` / `theme`：弹簧、矢量绘制、面板轮廓、配色字体
 //! - `model` / `lyrics` / `smtc` / `icons`：数据、歌词、系统媒体、文件图标
 //! - `native` / `tray`：仅 Windows 的窗口区域、命中穿透与托盘
+//! - `touch`：触摸手势（纵向拖动展开、左右滑动翻页）
 
 #[cfg(any(feature="sdk-js",feature="sdk-wasm"))]
 #[path="../spike/mod.rs"]
 pub mod sdk_spike;
 pub mod display_layout;
+pub mod clock_zone;
+mod timezones;
+pub mod follow_display;
 pub mod diagnostics_tool;
 pub mod rtl_text;
 mod mail_privacy;
@@ -45,6 +49,7 @@ mod animated_skin;
 pub mod skin_paint;
 pub mod icons;
 pub mod input;
+pub mod touch;
 pub mod lyrics;
 #[cfg(feature="sdk-js")]
 mod lyrics_style;
@@ -137,3 +142,4 @@ mod ui_tests;
 #[cfg(test)]
 #[path = "bin/daozai-record/raster.rs"]
 mod preview_raster;
+mod settings_search_focus;

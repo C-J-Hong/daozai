@@ -89,6 +89,10 @@ fn airpods_model(info:&DeviceInformation,address:Option<&str>,nodes:&[PnpNode])-
     models.all(|other|other==model).then_some(model)
 }
 
+fn connected_selector(selector:&HSTRING)->HSTRING {
+    HSTRING::from(format!("({selector}) AND System.Devices.Aep.IsConnected:=System.StructuredQueryType.Boolean#True AND System.Devices.Aep.IsPaired:=System.StructuredQueryType.Boolean#True"))
+}
+
 fn discover(previous:&[Endpoint],nodes:&[PnpNode],stop:&AtomicBool,enhanced:bool)->Option<Vec<Endpoint>> {
     let selectors=[(false,BluetoothDevice::GetDeviceSelectorFromConnectionStatus(BluetoothConnectionStatus::Connected).ok()?),
         (true,BluetoothLEDevice::GetDeviceSelectorFromConnectionStatus(BluetoothConnectionStatus::Connected).ok()?)];
@@ -98,7 +102,7 @@ fn discover(previous:&[Endpoint],nodes:&[PnpNode],stop:&AtomicBool,enhanced:bool
         let mut properties=vec![HSTRING::from(category)];
         if enhanced {properties.extend([HSTRING::from(BLUETOOTH_VENDOR),HSTRING::from(BLUETOOTH_PRODUCT)]);}
         let properties=IIterable::<HSTRING>::try_from(properties).ok();
-        let selector=HSTRING::from(format!("({selector}) AND System.Devices.Aep.IsConnected:=System.StructuredQueryType.Boolean#True"));
+        let selector=connected_selector(&selector);
         // 任何一个传输枚举失败，都不把不完整快照当作设备断开。
         let infos=properties.as_ref().and_then(|properties| {
             wait(DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(&selector,properties),stop)
@@ -273,6 +277,15 @@ pub(super) fn run(tx:SyncSender<Vec<super::Device>>,stop:Arc<AtomicBool>,store:c
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bluetooth_discovery_requires_both_pairing_and_connection() {
+        let filter=connected_selector(&HSTRING::from("classic OR ble")).to_string();
+        assert!(filter.starts_with("(classic OR ble) AND "));
+        for key in ["IsConnected","IsPaired"] {
+            assert!(filter.contains(&format!(" AND System.Devices.Aep.{key}:=System.StructuredQueryType.Boolean#True")), "{filter}");
+        }
+    }
 
     #[test]
     fn bluetooth_poll_interval_and_reconnect() {

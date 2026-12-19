@@ -273,7 +273,7 @@ fn time_island_weather_strip_previews_all_scenes_without_changing_real_data() {
 }
 
 #[test]
-fn time_island_scrubs_and_hides_the_pointer_only_on_the_track() {
+fn time_island_scrubs_only_from_the_track_and_follows_horizontal_drags_until_release() {
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     let mut h=H::new();
     h.app.show_page(crate::app::TIME_ISLAND_PAGE);
@@ -297,11 +297,29 @@ fn time_island_scrubs_and_hides_the_pointer_only_on_the_track() {
     h.frame(vec![button(from,true)]);
     h.hover(H::local(209.5,182.),0.1);
     assert!(is_time(&h,"18:00"));
-    let off=H::local(330.,201.);
-    h.hover(off,0.1);
-    assert_ne!(h.cursor_icon,egui::CursorIcon::None);
-    h.frame(vec![button(off,false)]);
+    h.hover(H::local(209.5,130.),0.1);
+    assert_eq!(h.cursor_icon,egui::CursorIcon::None);
     assert!(is_time(&h,"18:00"));
+    h.hover(H::local(406.,201.),0.1);
+    assert!(is_time(&h,"22:00"),"超出右端停在末尾");
+    h.hover(H::local(15.,145.),0.1);
+    assert!(is_time(&h,"14:00"),"超出左端停在开头");
+    let off=H::local(293.25,201.);
+    h.hover(off,0.1);
+    assert!(is_time(&h,"20:00"));
+    assert_eq!(h.cursor_icon,egui::CursorIcon::None);
+    h.frame(vec![button(off,false)]);
+    assert_ne!(h.cursor_icon,egui::CursorIcon::None);
+    h.hover(H::local(100.,201.),0.1);
+    assert!(is_time(&h,"20:00"),"在轨道外松开后预览不再移动");
+
+    h.hover(from,0.1);
+    h.frame(vec![button(from,true)]);
+    h.hover(off,0.1);
+    h.frame(vec![egui::Event::WindowFocused(false)]);
+    h.hover(H::local(100.,201.),0.1);
+    assert!(is_time(&h,"20:00"),"丢失焦点后结束拖动");
+    assert_ne!(h.cursor_icon,egui::CursorIcon::None);
 }
 
 #[test]
@@ -1838,6 +1856,7 @@ struct H {
     cmds:Vec<crate::app::Cmd>,
     region:Rect,
     hit:Rect,
+    click_through:bool,
     top_bar_notice:Option<Rect>,
     animating:bool,
     interactive_transition:bool,
@@ -1854,6 +1873,10 @@ struct H {
     calendar_date: (&'static str, &'static str),
     island_hotkey_pressed: bool,
     browser_at_top: Option<bool>,
+    shown: Option<crate::clock_zone::ShownTime>,
+    opaque_surface: bool,
+    handoff_hidden: bool,
+    has_glass: bool,
     file_drop_zone:Option<Rect>,
     hovered_files:Vec<egui::HoveredFile>,
     dropped_files:Vec<egui::DroppedFile>,
@@ -1873,7 +1896,7 @@ impl H {
         std::env::set_var("DAOZAI_DATA_DIR", &dir);
         let ctx = egui::Context::default();
         let app = App::new(&ctx, Options { fetch_lyrics: false, pet_idle: 1e9 });
-        Self { ctx, app, t: 0.0, cursor_icon:Default::default(),cursor: None,cmds:vec![],region:Rect::NOTHING,hit:Rect::NOTHING,top_bar_notice:None,animating:false,interactive_transition:false,shapes:Vec::new(), bt:Vec::new(),receivers:Vec::new(),media:Default::default(),power:(None,false),network:None,system_idle:None,screen_locked:false,fullscreen:false,fullscreen_game:false,calendar_date:("2026-10-28","10月28日 周三"),island_hotkey_pressed:false,browser_at_top:None,file_drop_zone:None,hovered_files:vec![],dropped_files:vec![] }
+        Self { ctx, app, t: 0.0, cursor_icon:Default::default(),cursor: None,cmds:vec![],region:Rect::NOTHING,hit:Rect::NOTHING,click_through:false,top_bar_notice:None,animating:false,interactive_transition:false,shapes:Vec::new(), bt:Vec::new(),receivers:Vec::new(),media:Default::default(),power:(None,false),network:None,system_idle:None,screen_locked:false,fullscreen:false,fullscreen_game:false,calendar_date:("2026-10-28","10月28日 周三"),island_hotkey_pressed:false,browser_at_top:None,shown:None,opaque_surface:false,handoff_hidden:false,has_glass:false,file_drop_zone:None,hovered_files:vec![],dropped_files:vec![] }
     }
     fn frame(&mut self, events: Vec<egui::Event>) {
         self.frame_at_refresh(events, 60.0);
@@ -1901,6 +1924,7 @@ impl H {
             clock: clock.into(),
             today: self.calendar_date.0.into(),
             date: self.calendar_date.1.into(),
+            shown: self.shown.clone(),
             cursor: self.cursor,
             bt: self.bt.clone(),
             bt_ready: true,
@@ -1912,23 +1936,27 @@ impl H {
             idle_seconds:self.system_idle,
             screen_locked:self.screen_locked,
             island_hotkey_pressed: std::mem::take(&mut self.island_hotkey_pressed),
-            fullscreen_hidden:self.fullscreen && activity.hides_island(&self.app.settings, Some(monitor), false),
+            fullscreen_hidden:self.fullscreen && activity.hides_island(&self.app.settings, Some(monitor), false) && !self.app.touch_revealed(),
             browser_at_top:self.browser_at_top,
+            opaque_surface:self.opaque_surface,
             ..Default::default()
         };
         let cmds=&mut self.cmds;
         let region=&mut self.region;
         let hit=&mut self.hit;
+        let click_through=&mut self.click_through;
         let top_bar_notice=&mut self.top_bar_notice;
         let animating=&mut self.animating;
         let interactive_transition=&mut self.interactive_transition;
         let app = &mut self.app;
         let file_drop_zone=&mut self.file_drop_zone;
+        let handoff_hidden=&mut self.handoff_hidden;
+        let has_glass=&mut self.has_glass;
         let mut repaint_after=std::time::Duration::ZERO;
         let output = self.ctx.run(raw, |ctx| {
             egui::CentralPanel::default().frame(egui::Frame::new()).show(ctx, |ui| {
                 let win = Rect::from_min_size(ui.max_rect().min,Vec2::new(WIN_W,WIN_H));
-                let frame=app.frame(ui, win, &env);*region=frame.region;*hit=frame.hit;*top_bar_notice=frame.top_bar_notice;*animating=frame.animating;*interactive_transition=frame.interactive_transition;*file_drop_zone=frame.file_drop_zone;cmds.extend(frame.cmds);
+                let frame=app.frame(ui, win, &env);*region=frame.region;*hit=frame.hit;*click_through=frame.click_through;*top_bar_notice=frame.top_bar_notice;*animating=frame.animating;*interactive_transition=frame.interactive_transition;*file_drop_zone=frame.file_drop_zone;*handoff_hidden=frame.handoff_hidden;*has_glass=frame.glass.is_some();cmds.extend(frame.cmds);
                 repaint_after=frame.repaint_after;
             });
         });
@@ -2432,6 +2460,28 @@ fn shelf_drop_zone_leaves_normal_hover_and_text_selection_unchanged(){
     h.hover(point,0.8);assert!(!h.app.open,"按住鼠标拖选文字不应打开置物架");
     h.frame(vec![egui::Event::PointerButton{pos:point,button:egui::PointerButton::Primary,pressed:false,modifiers:Default::default()}]);
     h.app.settings.visible_pages[3]=false;h.frame(vec![]);assert!(h.file_drop_zone.is_none());
+}
+
+#[test]
+fn side_docked_shelf_drop_zone_stays_near_the_collapsed_island(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    for dock in [crate::model::Dock::Left,crate::model::Dock::Right] {
+        let mut h=H::new();
+        h.app.settings.dock=dock;
+        for _ in 0..90{h.frame(vec![]);}
+        let zone=h.file_drop_zone.unwrap();
+        let win=Rect::from_min_size(Pos2::ZERO,Vec2::new(WIN_W,WIN_H));
+        let collapsed=h.app.island_rect(win,h.app.w.pos,h.app.h.pos);
+        assert!(zone.width()<PW,"{dock:?} 侧边停靠的置物架感应区不应覆盖整块展开面板");
+        assert!(zone.height()<h.app.expanded_height(),"{dock:?} 感应区高度应保持在收起态附近");
+        let far=if dock==crate::model::Dock::Left {
+            Pos2::new(PW-20.0,collapsed.center().y)
+        } else {
+            Pos2::new(WIN_W-PW+20.0,collapsed.center().y)
+        };
+        assert!(!zone.contains(far),"{dock:?} 距离岛仔较远的桌面区域不应触发置物架感应");
+        assert!(zone.contains(collapsed.center()),"{dock:?} 收起态岛体应在感应区内");
+    }
 }
 
 #[test]
@@ -3691,6 +3741,139 @@ fn hover_expands_with_overshoot_and_leave_collapses() {
         h.frame(vec![]);
     }
     assert!(h.app.progress() < 0.02, "移开后应收起");
+}
+
+#[test]
+fn follow_cursor_hands_the_island_to_the_new_display_through_a_thin_line(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    for shape in crate::model::IslandShape::ALL {
+        let mut h=H::new();
+        h.app.settings.island_shape=shape;
+        h.app.settings.display_id=crate::follow_display::FOLLOW_CURSOR.into();
+        h.app.set_cursor_display(Some("A".into()));
+        for _ in 0..60 {h.frame(vec![]);}
+        assert_eq!(h.app.island_display_id(),"A","首次拿到光标位置时直接停在该屏");
+        let resting=h.hit.height();
+        assert!(resting>20.0);
+        h.app.set_cursor_display(Some("B".into()));
+        let mut thinnest=f32::MAX;
+        for _ in 0..24 {h.frame(vec![]);}
+        assert_eq!(h.app.island_display_id(),"A","光标停留不足时不换屏");
+        for _ in 0..120 {h.frame(vec![]);thinnest=thinnest.min(h.hit.height());}
+        assert_eq!(h.app.island_display_id(),"B","光标停稳后岛体应换到新屏");
+        assert!(thinnest<resting*0.5,"{shape:?} 换屏前应先收成细线，最细 {thinnest}，原高 {resting}");
+        assert!((h.hit.height()-resting).abs()<1.0,"{shape:?} 换屏后应弹回原大小");
+        assert_eq!(h.app.settings.display_id,crate::follow_display::FOLLOW_CURSOR,"跟随换屏不能改写保存的设置");
+    }
+}
+
+#[test]
+fn follow_cursor_keeps_delivering_frames_while_a_minimal_island_fades(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.app.set_minimal(true);
+    h.app.settings.display_id=crate::follow_display::FOLLOW_CURSOR.into();
+    h.app.set_cursor_display(Some("A".into()));
+    for _ in 0..90 {h.frame(vec![]);}
+    h.app.set_cursor_display(Some("B".into()));
+    let mut idle_frames_during_handoff=0;
+    for _ in 0..120 {
+        let before=h.app.island_display_id().to_owned();
+        h.frame(vec![]);
+        if before!=h.app.island_display_id() && !h.interactive_transition {idle_frames_during_handoff+=1;}
+    }
+    assert_eq!(h.app.island_display_id(),"B");
+    assert_eq!(idle_frames_during_handoff,0,"极简细线换屏只改不透明度，也要按过渡逐帧交付画面");
+}
+
+#[test]
+fn follow_cursor_hides_opaque_surfaces_instead_of_fading_them(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.opaque_surface=true;
+    h.app.settings.display_id=crate::follow_display::FOLLOW_CURSOR.into();
+    h.app.set_cursor_display(Some("A".into()));
+    for _ in 0..60 {h.frame(vec![]);}
+    h.app.set_cursor_display(Some("B".into()));
+    let (mut hidden_frames,mut unclipped_frames)=(0,0);
+    for _ in 0..120 {
+        h.frame(vec![]);
+        if h.handoff_hidden {hidden_frames+=1;}
+        if !h.handoff_hidden && !h.has_glass {unclipped_frames+=1;}
+    }
+    assert_eq!(h.app.island_display_id(),"B");
+    assert!(hidden_frames>0,"没有可靠透明通道时，淡出后半段应交给外壳隐藏");
+    assert_eq!(unclipped_frames,0,"仍显示时要保留轮廓，供不透明画面裁剪");
+    assert!(!h.handoff_hidden && h.has_glass,"换屏结束后恢复显示");
+}
+
+#[test]
+fn follow_cursor_leaves_a_display_hidden_by_fullscreen(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.app.settings.display_id=crate::follow_display::FOLLOW_CURSOR.into();
+    h.app.set_cursor_display(Some("A".into()));
+    for _ in 0..60 {h.frame(vec![]);}
+    h.fullscreen=true;
+    for _ in 0..30 {h.frame(vec![]);}
+    h.app.set_cursor_display(Some("B".into()));
+    h.frame(vec![]);
+    assert_eq!(h.app.island_display_id(),"B","原屏被全屏程序隐藏时不等停留，下一帧就换到光标所在的屏幕");
+    h.fullscreen=false;
+    for _ in 0..120 {h.frame(vec![]);}
+    assert!(h.hit.height()>20.0,"到新屏后弹回原大小");
+}
+
+#[test]
+fn follow_cursor_does_not_flash_on_the_fullscreen_display_after_a_click_elsewhere(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.opaque_surface=true;
+    h.app.settings.display_id=crate::follow_display::FOLLOW_CURSOR.into();
+    h.app.set_cursor_display(Some("A".into()));
+    for _ in 0..60 {h.frame(vec![]);}
+    h.fullscreen=true;
+    for _ in 0..30 {h.frame(vec![]);}
+    // 在另一块屏幕上点一下：全屏程序失去前台和光标换屏落在同一帧。
+    h.fullscreen=false;
+    h.app.set_cursor_display(Some("B".into()));
+    h.frame(vec![]);
+    assert_eq!(h.app.island_display_id(),"B","上一帧还隐藏着，应直接换到光标所在的屏幕");
+    assert!(h.handoff_hidden,"这一帧窗口还在原屏，不能露出岛体");
+}
+
+#[test]
+fn follow_cursor_starts_from_the_display_the_island_is_on(){
+    use crate::display_layout::{Bounds,Display};
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let a=Bounds{left:0,top:0,right:1920,bottom:1080};
+    let b=Bounds{left:1920,top:0,right:3840,bottom:1080};
+    let mut h=H::new();
+    h.app.displays=vec![
+        Display{id:"A".into(),label:"左屏".into(),bounds:a,work:a,auto_bottom:0,primary:true,dpi:96,refresh_millihertz:60_000},
+        Display{id:"B".into(),label:"右屏".into(),bounds:b,work:b,auto_bottom:0,primary:false,dpi:96,refresh_millihertz:60_000},
+    ];
+    h.app.settings.display_id="B".into();
+    for _ in 0..10 {h.frame(vec![]);}
+    // 外壳在推进跟随状态之前定位窗口，切换后的第一帧就要知道岛体在哪块屏幕。
+    h.app.settings.display_id=crate::follow_display::FOLLOW_CURSOR.into();
+    h.app.set_cursor_display(Some("A".into()));
+    assert_eq!(h.app.island_display_id(),"B","切到跟随鼠标时从岛体所在的屏幕出发，不先回主屏");
+    for _ in 0..24 {h.frame(vec![]);}
+    assert_eq!(h.app.island_display_id(),"B","光标在别的屏幕时照常等停留");
+    for _ in 0..120 {h.frame(vec![]);}
+    assert_eq!(h.app.island_display_id(),"A","停留够后换到光标所在的屏幕");
+}
+
+#[test]
+fn follow_cursor_places_the_first_frame_on_the_cursor_display(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.app.settings.display_id=crate::follow_display::FOLLOW_CURSOR.into();
+    h.app.set_cursor_display(Some("B".into()));
+    assert_eq!(h.app.island_display_id(),"B","启动时还没推进跟随状态，先按光标所在的屏幕定位");
+    h.frame(vec![]);
+    assert_eq!(h.app.island_display_id(),"B");
 }
 
 #[test]
@@ -6890,6 +7073,26 @@ fn old_and_new_qqmusic_seek_and_hold_the_target_after_release(){
 }
 
 #[test]
+fn volume_hud_does_not_write_on_external_changes_or_secondary_drag(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.frame(vec![]);
+    h.app.alert("系统音量","音量 32%",5,false);
+    for _ in 0..60 {h.frame(vec![]);}
+    h.click_notice_badge();
+    let (x,y)=if h.app.compact_notices(){(h.notice_button().left()+crate::app::HUD_TRACK_X,55.0)}else{(WIN_W/2.0-h.app.current_width()/2.0+h.app.pet_space()+crate::app::HUD_TRACK_X,19.0)};
+    let press=Pos2::new(x+52.,y);
+    h.hover(press,0.1);
+    assert!(!h.cmds.iter().any(|c|matches!(c,crate::app::Cmd::SetVolume(_)|crate::app::Cmd::ToggleMute)));
+    let click=|pos,pressed|egui::Event::PointerButton{pos,button:egui::PointerButton::Secondary,pressed,modifiers:Default::default()};
+    h.frame(vec![click(press,true)]);
+    let to=Pos2::new(x+105.,y);
+    h.hover(to,0.1);
+    h.frame(vec![click(to,false)]);
+    assert!(!h.cmds.iter().any(|c|matches!(c,crate::app::Cmd::SetVolume(_)|crate::app::Cmd::ToggleMute)),"音量条不应将右键拖动写回系统音量");
+}
+
+#[test]
 fn volume_hud_drag_maps_pointer_to_percentage(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();h.frame(vec![]);
     h.app.alert("系统音量","音量 0%",5,false);
@@ -10014,6 +10217,27 @@ fn clock_seconds_formats_and_persists(){
 }
 
 #[test]
+fn clock_timezone_replaces_shown_clock_and_date(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();h.app.settings.pet=false;
+    assert_eq!(h.app.settings.clock_zone(),None);
+    let drawn=|h:&H,text:&str|h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)if t.galley.text()==text));
+    for _ in 0..90{h.frame(vec![]);}
+    assert!(drawn(&h,"09:41"));
+    h.shown=Some(crate::clock_zone::ShownTime{clock:"00:41:00".into(),today:"2026-10-29".into(),date:"10月29日 周四".into()});
+    for _ in 0..90{h.frame(vec![]);}
+    assert!(drawn(&h,"00:41"));assert!(!drawn(&h,"09:41"),"选了时区后不再显示本机时间");
+    h.hover(Pos2::new(WIN_W/2.0,15.0),1.0);
+    assert!(drawn(&h,"10月29日 周四"),"展开顶栏的日期应跟随所选时区");
+    assert!(!drawn(&h,"10月28日 周三"));
+    h.app.settings.clock_timezone="Europe/London".into();h.app.settings.save();
+    let loaded=crate::model::Settings::load();
+    assert_eq!(loaded.clock_timezone,"Europe/London");assert_eq!(loaded.clock_zone(),Some(chrono_tz::Europe::London));
+    h.app.settings.clock_timezone="Mars/Olympus".into();h.app.settings.save();
+    assert_eq!(crate::model::Settings::load().clock_timezone,"","无效时区回到跟随系统");
+}
+
+#[test]
 fn clock_residency_only_hides_the_collapsed_clock(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     for (seconds,twelve,period) in [(false,false,0),(true,false,0),(true,true,2)] {
@@ -10142,6 +10366,53 @@ fn clock_seconds_setting_toggles_and_saves(){
             image::save_buffer(dest.join(if enabled{"settings-on.png"}else{"settings-off.png"}),&rgba,780,1800,image::ColorType::Rgba8).unwrap();
         }
     }
+}
+
+#[test]
+fn clock_timezone_setting_searches_cities_and_returns_to_system(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();h.app.open_settings();h.ctx.set_embed_viewports(false);
+    let mut raster=crate::preview_raster::Raster::new(780,1800);
+    fn frame(h:&mut H,raster:&mut crate::preview_raster::Raster,events:Vec<egui::Event>){
+        h.t+=1.0/60.0;let time=h.t;
+        let output=std::sync::Arc::new(Mutex::new(None));let capture=output.clone();
+        egui::Context::set_immediate_viewport_renderer(move|ctx,mut viewport|{
+            let id=viewport.ids.this;
+            *capture.lock().unwrap()=Some(ctx.run(egui::RawInput{time:Some(time),viewport_id:id,screen_rect:Some(Rect::from_min_size(Pos2::ZERO,egui::vec2(780.0,1800.0))),events:events.clone(),viewports:std::iter::once((id,egui::ViewportInfo{native_pixels_per_point:Some(1.0),..Default::default()})).collect(),..Default::default()},|ctx|(viewport.viewport_ui_cb)(ctx)));
+        });
+        let root=h.ctx.run(egui::RawInput{time:Some(time),..Default::default()},|ctx|h.app.settings_ui(ctx,false));let child=output.lock().unwrap().take().unwrap();
+        raster.update_textures(&root.textures_delta);raster.update_textures(&child.textures_delta);h.shapes=child.shapes;
+    }
+    fn text(h:&H,wanted:&str)->Option<Rect>{h.shapes.iter().find_map(|s|match &s.shape{egui::Shape::Text(t)if t.galley.text()==wanted&&s.clip_rect.contains_rect(t.visual_bounding_rect())=>Some(t.visual_bounding_rect()),_=>None})}
+    // 外观设置里也有「跟随系统」，按标题所在行找时区下拉框。
+    fn text_in_row(h:&H,wanted:&str,row:Rect)->Option<Rect>{h.shapes.iter().find_map(|s|match &s.shape{egui::Shape::Text(t)if t.galley.text()==wanted&&(t.visual_bounding_rect().center().y-row.center().y).abs()<12.0=>Some(t.visual_bounding_rect()),_=>None})}
+    fn click(h:&mut H,raster:&mut crate::preview_raster::Raster,at:Pos2){
+        for pressed in [true,false]{frame(h,raster,vec![egui::Event::PointerMoved(at),egui::Event::PointerButton{pos:at,button:egui::PointerButton::Primary,pressed,modifiers:Default::default()}]);}
+        frame(h,raster,vec![]);
+    }
+    let preview=|h:&H,raster:&mut crate::preview_raster::Raster,name:&str|if let Some(dest)=std::env::var_os("DAOZAI_CLOCK_PREVIEW_DIR") {
+        let dest=std::path::PathBuf::from(dest);std::fs::create_dir_all(&dest).unwrap();
+        raster.buf.fill([0.08,0.08,0.09,1.0]);raster.draw(&h.ctx.tessellate(h.shapes.clone(),1.0),1.0);let mut rgba=Vec::new();raster.to_rgba8(&mut rgba);
+        image::save_buffer(dest.join(name),&rgba,780,1800,image::ColorType::Rgba8).unwrap();
+    };
+    for _ in 0..3{frame(&mut h,&mut raster,vec![]);}
+    let title=text(&h,"时区").expect("时间日期格式应提供时区设置");
+    let combo=text_in_row(&h,"跟随系统",title).expect("时区默认跟随系统，下拉框与标题同行");
+    preview(&h,&mut raster,"timezone-system.png");
+    click(&mut h,&mut raster,combo.center());
+    frame(&mut h,&mut raster,vec![egui::Event::Text("伦敦".into())]);frame(&mut h,&mut raster,vec![]);
+    preview(&h,&mut raster,"timezone-search.png");
+    let london=text(&h,"伦敦 · 英国 · Europe/London").expect("搜索伦敦应列出伦敦");
+    click(&mut h,&mut raster,london.center());
+    assert_eq!(h.app.settings.clock_timezone,"Europe/London");
+    let selected=text_in_row(&h,"伦敦",title).expect("下拉框应显示所选城市").center();
+    preview(&h,&mut raster,"timezone-london.png");
+    click(&mut h,&mut raster,selected);
+    for _ in 0..10{frame(&mut h,&mut raster,vec![]);}
+    let combo=text_in_row(&h,"伦敦",text(&h,"时区").unwrap()).unwrap();
+    let system=h.shapes.iter().find_map(|s|match &s.shape{egui::Shape::Text(t)if t.galley.text()=="跟随系统"&&(0.0..50.0).contains(&(t.visual_bounding_rect().center().y-combo.center().y))=>Some(t.visual_bounding_rect().center()),_=>None}).expect("下拉列表第一项应是跟随系统");
+    click(&mut h,&mut raster,system);
+    assert_eq!(h.app.settings.clock_timezone,"");
 }
 
 #[test]
@@ -14247,4 +14518,655 @@ fn message_light_preview(){
             raster.free_textures(&output.textures_delta);
         }
     }
+}
+
+fn touch_event(id: u64, phase: egui::TouchPhase, pos: Pos2) -> egui::Event {
+    egui::Event::Touch { device_id: egui::TouchDeviceId(9), id: egui::TouchId(id), phase, pos, force: None }
+}
+
+/// 模拟 main.rs 的 `raw_input_hook`：触摸事件先过触控层，再把光标位置和手势交给 App。
+fn touch_tick(h: &mut H, events: Vec<egui::Event>) {
+    if let Some(gestures) = crate::touch::observe_events(&events) {
+        h.app.touch_hold();
+        for gesture in gestures { h.app.touch_gesture(gesture); }
+    }
+    h.cursor = crate::touch::cursor_point().map(|(x, y)| Pos2::new(x, y));
+    h.frame(events);
+}
+
+fn touch_tap(h: &mut H, id: u64, pos: Pos2) {
+    touch_tick(h, vec![touch_event(id, egui::TouchPhase::Start, pos)]);
+    touch_tick(h, vec![touch_event(id, egui::TouchPhase::End, pos)]);
+}
+
+#[test]
+fn touch_tap_expands_swipes_do_not_and_blank_tap_closes() {
+    use egui::TouchPhase::*;
+    // 1. 点按展开：按下不展开，原位抬起才展开，随后动画走到展开状态。
+    let mut h = H::new();
+    h.frame(vec![]);
+    let pill = h.hit.center();
+    assert!(!h.app.open);
+    touch_tick(&mut h, vec![touch_event(1, Start, pill)]);
+    assert!(!h.app.open, "仅按到岛上不立刻展开，避免按住不放误触");
+    touch_tick(&mut h, vec![touch_event(1, End, pill)]);
+    assert!(h.app.open, "轻点岛仔显示区域应展开岛仔");
+    for _ in 0..40 { h.cursor = None; h.frame(vec![]); }
+    assert!(h.app.open && h.app.progress() > 0.95, "点击展开动画应走到展开状态");
+
+    // 2. 收起状态：向下、向上、斜向和横向滑动都不展开。
+    for (id, dx, dy) in [(2, 0.0, 30.0), (3, 0.0, -30.0), (4, 40.0, 30.0), (5, -60.0, 0.0)] {
+        let mut h = H::new();
+        h.frame(vec![]);
+        let pill = h.hit.center();
+        touch_tick(&mut h, vec![touch_event(id, Start, pill)]);
+        touch_tick(&mut h, vec![touch_event(id, Move, pill + egui::vec2(dx, dy))]);
+        assert!(!h.app.open, "收起状态滑动不应展开 ({dx},{dy})");
+        touch_tick(&mut h, vec![touch_event(id, End, pill + egui::vec2(dx, dy))]);
+        assert!(!h.app.open, "松手同样不应展开 ({dx},{dy})");
+    }
+    // 显示区域外的轻点不展开。
+    let mut h = H::new();
+    h.frame(vec![]);
+    touch_tap(&mut h, 6, Pos2::new(30.0, WIN_H - 40.0));
+    assert!(!h.app.open, "显示区域外的轻点不展开");
+
+    // 3. 松手后保持展开；屏幕空白处触摸（原生钩子）立刻收起并关闭监看。
+    let mut h = H::new();
+    h.frame(vec![]);
+    let pill = h.hit.center();
+    touch_tap(&mut h, 7, pill);
+    assert!(h.app.open);
+    for _ in 0..30 { h.cursor = None; h.frame(vec![]); }
+    assert!(h.app.open, "轻点展开后松手应保持展开");
+    assert!(h.app.touch_blank_watch_active(), "展开触摸会话内应开启空白点击监看");
+    crate::touch::note_blank_tap();
+    h.frame(vec![]);
+    assert!(!h.app.open, "点屏幕空白处应立即收起（即使系统指针没移动）");
+    for _ in 0..40 { h.cursor = None; h.frame(vec![]); }
+    assert!(!h.app.open && h.app.progress() < 0.05, "收起后应回到收拢状态");
+    assert!(!h.app.touch_blank_watch_active(), "收起后应关闭空白点击监看");
+
+    // 4. 点在窗口透明边的空白处（触摸事件仍送到窗口）同样立刻收起。
+    let mut h = H::new();
+    h.frame(vec![]);
+    let pill = h.hit.center();
+    touch_tap(&mut h, 8, pill);
+    for _ in 0..40 { h.cursor = None; h.frame(vec![]); }
+    assert!(h.app.open && h.app.progress() > 0.95, "点击后应保持展开");
+    let blank = Pos2::new(30.0, WIN_H - 8.0);
+    touch_tick(&mut h, vec![touch_event(9, Start, blank)]);
+    assert!(h.app.open, "在空白处按下不应先收起");
+    touch_tick(&mut h, vec![touch_event(9, End, blank)]);
+    assert!(!h.app.open, "点在空白处抬起后应立即收起");
+
+    // 5. 不点空白处时仍保留 3 秒自动收起。
+    let mut h = H::new();
+    h.frame(vec![]);
+    let pill = h.hit.center();
+    touch_tap(&mut h, 10, pill);
+    let mut closed_at = None;
+    for i in 0..300 {
+        h.cursor = None; h.frame(vec![]);
+        if !h.app.open && closed_at.is_none() { closed_at = Some(i as f64 / 60.0); }
+    }
+    let at = closed_at.expect("三秒后应自动收起");
+    assert!((2.7..=3.7).contains(&at), "约三秒后自动收起，实际 {at:.2}s");
+
+    // 6. 展开后新的一次触摸上滑立刻收回；收起状态下上滑/下滑都不再展开，点击仍可展开。
+    let mut h = H::new();
+    h.frame(vec![]);
+    let pill = h.hit.center();
+    touch_tap(&mut h, 11, pill);
+    for _ in 0..40 { h.cursor = None; h.frame(vec![]); }
+    assert!(h.app.open && h.app.progress() > 0.95, "展开状态应保持");
+    let panel = h.hit.center();
+    touch_tick(&mut h, vec![touch_event(12, Start, panel)]);
+    assert!(h.app.open);
+    touch_tick(&mut h, vec![touch_event(12, Move, panel - egui::vec2(0.0, 30.0))]);
+    touch_tick(&mut h, vec![touch_event(12, End, panel - egui::vec2(0.0, 30.0))]);
+    assert!(!h.app.open, "展开后上滑应立刻收回");
+    for _ in 0..40 { h.cursor = None; h.frame(vec![]); }
+    assert!(!h.app.open && h.app.progress() < 0.05, "上滑收回后应回到收拢状态");
+    let pill = h.hit.center();
+    touch_tick(&mut h, vec![touch_event(13, Start, pill)]);
+    touch_tick(&mut h, vec![touch_event(13, Move, pill - egui::vec2(0.0, 30.0))]);
+    assert!(!h.app.open, "收起状态下上滑不再展开");
+    touch_tick(&mut h, vec![touch_event(13, End, pill - egui::vec2(0.0, 30.0))]);
+    assert!(!h.app.open);
+    touch_tick(&mut h, vec![touch_event(14, Start, pill)]);
+    touch_tick(&mut h, vec![touch_event(14, Move, pill + egui::vec2(0.0, 30.0))]);
+    assert!(!h.app.open, "收起状态下下滑不再展开");
+    touch_tick(&mut h, vec![touch_event(14, End, pill + egui::vec2(0.0, 30.0))]);
+    assert!(!h.app.open);
+    touch_tap(&mut h, 15, pill);
+    assert!(h.app.open, "删掉滑动展开后点击仍能正常展开");
+}
+
+#[test]
+fn touch_horizontal_swipe_still_switches_pages_when_expanded() {
+    use crate::app::{MUSIC_PAGE, WEATHER_PAGE};
+    use egui::TouchPhase::*;
+    let mut h = H::new();
+    h.app.set_page_visible(MUSIC_PAGE, true);
+    h.app.set_page_visible(WEATHER_PAGE, true);
+    h.frame(vec![]);
+    let pill = h.hit.center();
+    touch_tap(&mut h, 1, pill);
+    for _ in 0..40 { h.cursor = None; h.frame(vec![]); }
+    assert!(h.app.open && h.app.progress() > 0.95);
+    let before = h.app.page();
+    let panel = h.hit.center();
+    touch_tick(&mut h, vec![touch_event(2, Start, panel)]);
+    touch_tick(&mut h, vec![touch_event(2, Move, panel - egui::vec2(60.0, 0.0))]);
+    touch_tick(&mut h, vec![touch_event(2, End, panel - egui::vec2(60.0, 0.0))]);
+    assert!(h.app.page() != before, "展开后向左滑动仍应切换到相邻功能页");
+    let after_left = h.app.page();
+    touch_tick(&mut h, vec![touch_event(3, Start, panel)]);
+    touch_tick(&mut h, vec![touch_event(3, Move, panel + egui::vec2(60.0, 0.0))]);
+    touch_tick(&mut h, vec![touch_event(3, End, panel + egui::vec2(60.0, 0.0))]);
+    assert_eq!(h.app.page(), before, "向右滑动应返回上一功能页（{after_left}→{before}）");
+}
+
+#[test]
+fn touch_resident_page_blank_tap_collapses_and_tap_opens_everywhere() {
+    use egui::TouchPhase::*;
+    // 1. 点过常驻图标（天气/系统性能）后进入 4 秒强制展开期，屏幕空白触摸由原生钩子记录并立刻收起。
+    for page in [crate::app::WEATHER_PAGE, crate::app::PERFORMANCE_PAGE] {
+        let mut h = H::new();
+        h.frame(vec![]);
+        let pill = h.hit.center();
+        touch_tap(&mut h, 1, pill);
+        for _ in 0..30 { h.cursor = None; h.frame(vec![]); }
+        if page < h.app.settings.visible_pages.len() { h.app.set_page_visible(page, true); }
+        h.app.show_page(page);
+        h.frame(vec![]);
+        assert!(h.app.open, "常驻图标页面应展开");
+        assert!(h.app.touch_blank_watch_active(), "常驻图标触摸展开期内应保持空白点击监看");
+        // 桌面等窗口外空白处：不向岛仔窗口发 Touch 事件，只走原生钩子标记。
+        crate::touch::note_blank_tap();
+        h.frame(vec![]);
+        assert!(!h.app.open, "点屏幕空白处应立刻收起常驻图标页面（page={page}）");
+        for _ in 0..30 { h.cursor = None; h.frame(vec![]); }
+        assert!(h.app.progress() < 0.05, "收起动画应回到收拢状态");
+    }
+    // 1b. 鼠标点开常驻图标（没有触摸停留期，只有 4 秒强制展开期）后，手指点屏幕空白处同样要立刻收起。
+    let mut h = H::new();
+    h.frame(vec![]);
+    h.cursor = None;
+    if crate::app::PERFORMANCE_PAGE < h.app.settings.visible_pages.len() {
+        h.app.set_page_visible(crate::app::PERFORMANCE_PAGE, true);
+    }
+    h.app.show_page(crate::app::PERFORMANCE_PAGE);
+    h.frame(vec![]);
+    assert!(h.app.open && h.app.touch_blank_watch_active(), "强制展开期内也应监看屏幕空白点击");
+    // 点开图标后系统光标残留在屏幕别处，也不会把页面误收起。
+    h.cursor = Some(Pos2::new(30.0, WIN_H - 8.0));
+    h.frame(vec![]);
+    assert!(h.app.open, "点开常驻图标后残留光标不应让页面立刻收起");
+    crate::touch::note_blank_tap();
+    h.frame(vec![]);
+    assert!(!h.app.open, "鼠标点开的常驻图标页面也应能被屏幕空白触摸收起");
+
+    // 2. 触摸点击展开后系统光标可能留在屏幕别处，不能把残留光标当成“指针离开”而下一帧误收起。
+    let mut h = H::new();
+    h.frame(vec![]);
+    let pill = h.hit.center();
+    touch_tap(&mut h, 2, pill);
+    assert!(h.app.open, "触摸点击岛仔后应保持展开");
+    h.cursor = Some(Pos2::new(30.0, WIN_H - 8.0));
+    h.frame(vec![]);
+    assert!(h.app.open, "触摸抬手后的残留光标位置不应让岛仔误收起");
+    // 原生窗口子类直接识别的轻点（不依赖 egui 触摸坐标）也能走同一展开路径。
+    let mut h = H::new();
+    h.frame(vec![]);
+    assert!(!h.app.open);
+    h.app.touch_gesture(crate::touch::Gesture::NativeTap);
+    h.frame(vec![]);
+    assert!(h.app.open, "原生轻点应立即展开岛仔");
+    assert!(h.app.progress() > 0.0 || h.app.open);
+
+    // 3. 收起状态：同一帧内快速轻点（按下+抬起一起到达）也能展开。
+    let mut h = H::new();
+    h.frame(vec![]);
+    let pill = h.hit.center();
+    touch_tick(&mut h, vec![
+        touch_event(3, Start, pill),
+        touch_event(3, End, pill),
+    ]);
+    assert!(h.app.open, "快速轻点即使按下和抬起在同一帧也应展开");
+
+    // 4. 被强制收起锁住（hover_lock）时：仅按下不展开，原位抬起点击清除锁并展开。
+    let mut h = H::new();
+    h.frame(vec![]);
+    let pill = h.hit.center();
+    h.app.hover_lock = true;
+    h.cursor = Some(pill);
+    touch_tick(&mut h, vec![touch_event(4, Start, pill)]);
+    assert!(!h.app.open, "强制收起后仅按下不展开");
+    touch_tick(&mut h, vec![touch_event(4, End, pill)]);
+    assert!(h.app.open, "强制收起后点击岛仔仍能展开");
+    assert!(!h.app.hover_lock, "新的点击展开应清掉旧的强制收起锁");
+
+    // 5. 显示区域之外的轻点不展开。
+    let mut h = H::new();
+    h.frame(vec![]);
+    touch_tap(&mut h, 5, Pos2::new(30.0, WIN_H - 40.0));
+    assert!(!h.app.open, "岛仔显示区域外的轻点不应展开");
+
+    // 6. 最小模式收起时保持点击穿透，但触摸仍能从显示条上点击展开。
+    let mut h = H::new();
+    h.app.settings.minimal = true;
+    for _ in 0..30 { h.cursor = None; h.frame(vec![]); }
+    assert!(h.click_through, "最小模式收起时应保持鼠标点击穿透");
+    let pill = h.hit.center();
+    touch_tick(&mut h, vec![touch_event(6, Start, pill)]);
+    assert!(!h.app.open, "最小模式仅按下不展开");
+    touch_tick(&mut h, vec![touch_event(6, End, pill)]);
+    assert!(h.app.open, "最小模式下在显示条上轻点应展开");
+    for _ in 0..30 { h.cursor = None; h.frame(vec![]); }
+    assert!(h.app.open, "最小模式展开后应保持展开");
+    crate::touch::note_blank_tap();
+    h.frame(vec![]);
+    assert!(!h.app.open, "最小模式展开后点空白处也应立刻收起");
+
+    // 7. 全屏隐藏时：点击岛仔原本显示区域可以临时唤出，松手三秒后重新隐藏；下滑/区域外轻点不误唤出。
+    let mut h = H::new();
+    h.frame(vec![]);
+    let pill = h.hit.center();
+    h.fullscreen = true;
+    for _ in 0..10 { h.cursor = None; h.frame(vec![]); }
+    assert!(!h.app.open && !h.app.touch_revealed(), "全屏隐藏时应是收起的");
+    // 下滑不再唤出。
+    touch_tick(&mut h, vec![touch_event(7, Start, pill)]);
+    touch_tick(&mut h, vec![touch_event(7, Move, pill + egui::vec2(0.0, 30.0))]);
+    assert!(!h.app.open, "全屏隐藏时向下滑动不再唤出岛仔");
+    touch_tick(&mut h, vec![touch_event(7, End, pill + egui::vec2(0.0, 30.0))]);
+    assert!(!h.app.open && !h.app.touch_revealed(), "全屏隐藏时向下滑动抬手也不唤出");
+    // 区域外轻点不唤出。
+    touch_tap(&mut h, 8, Pos2::new(30.0, WIN_H - 40.0));
+    assert!(!h.app.open && !h.app.touch_revealed(), "全屏隐藏时区域外的轻点不唤出");
+    // 点击原本显示区域唤出。
+    touch_tick(&mut h, vec![touch_event(9, Start, pill)]);
+    assert!(!h.app.open, "全屏隐藏时仅按下不唤出");
+    touch_tick(&mut h, vec![touch_event(9, End, pill)]);
+    assert!(h.app.open, "全屏隐藏时点击岛仔原本显示区域应唤出岛仔");
+    assert!(h.app.touch_revealed(), "唤出期间应标记为触摸唤醒");
+    for _ in 0..20 { h.cursor = None; h.frame(vec![]); }
+    assert!(h.app.open && h.app.progress() > 0.9, "唤出后应保持展开并完成动画");
+    let mut rehidden = false;
+    for _ in 0..300 {
+        h.cursor = None; h.frame(vec![]);
+        if !h.app.touch_revealed() && !h.app.open { rehidden = true; break; }
+    }
+    assert!(rehidden, "全屏仍然隐藏时，触摸唤出到期后应重新隐藏");
+    for _ in 0..30 { h.cursor = None; h.frame(vec![]); }
+    assert!(!h.app.open && h.app.progress() < 0.05, "重新隐藏后应回到收拢状态");
+}
+
+#[test]
+fn native_tap_opens_in_every_state_and_resists_stray_tap() {
+    // 1. 原生轻点展开时，同帧/同次触摸残留的空白 Tap 不能把刚展开的岛仔立刻收回。
+    let mut h = H::new();
+    h.frame(vec![]);
+    assert!(!h.app.open);
+    h.app.touch_gesture(crate::touch::Gesture::NativeTap);
+    h.app.touch_gesture(crate::touch::Gesture::Tap(30.0, WIN_H - 8.0));
+    h.frame(vec![]);
+    assert!(h.app.open, "原生轻点应展开岛仔");
+    for _ in 0..30 { h.cursor = None; h.frame(vec![]); }
+    assert!(h.app.open && h.app.progress() > 0.9, "残留空白 Tap 不应让新展开的岛仔立刻收起");
+
+    // 2. 最小模式收起（鼠标点击穿透）时，原生轻点仍能展开。
+    let mut h = H::new();
+    h.frame(vec![]);
+    h.app.settings.minimal = true;
+    for _ in 0..30 { h.cursor = None; h.frame(vec![]); }
+    assert!(h.click_through && !h.app.open);
+    h.app.touch_gesture(crate::touch::Gesture::NativeTap);
+    h.frame(vec![]);
+    assert!(h.app.open, "最小模式收起时原生轻点应展开岛仔");
+
+    // 3. 全屏隐藏时，原生轻点仍能临时唤出岛仔。
+    let mut h = H::new();
+    h.frame(vec![]);
+    h.fullscreen = true;
+    for _ in 0..10 { h.cursor = None; h.frame(vec![]); }
+    assert!(!h.app.open && !h.app.touch_revealed());
+    h.app.touch_gesture(crate::touch::Gesture::NativeTap);
+    h.frame(vec![]);
+    assert!(h.app.open && h.app.touch_revealed(), "全屏隐藏时原生轻点应唤出岛仔");
+
+    // 4. 展开后原生轻点不会收起岛仔或改变当前页面。
+    let panel = h.hit.center();
+    h.app.touch_gesture(crate::touch::Gesture::Tap(panel.x, panel.y));
+    h.app.touch_gesture(crate::touch::Gesture::NativeTap);
+    h.frame(vec![]);
+    assert!(h.app.open, "展开后点击岛内不算空白处，不应收起");
+}
+
+#[test]
+fn touch_tap_on_resident_icons_still_opens_their_pages() {
+    use egui::TouchPhase::*;
+    for target in [crate::app::WEATHER_PAGE, crate::app::PERFORMANCE_PAGE] {
+        let mut h = H::new();
+        h.app.set_page_visible(target, true);
+        if target == crate::app::WEATHER_PAGE {
+            h.app.weather.snapshot = Some(crate::weather::Snapshot {
+                place: "杭州".into(),
+                temp: 19.0,
+                at: chrono::Utc::now().timestamp(),
+                ..Default::default()
+            });
+        } else {
+            h.app.settings.performance_bar = crate::performance::BarStyle::Pulse;
+        }
+        for _ in 0..40 { h.cursor = None; h.frame(vec![]); }
+        assert!(!h.app.open, "开始测试前岛仔应收起");
+        let id = if target == crate::app::WEATHER_PAGE { "weather-pill" } else { "performance-open" };
+        let rect = h.ctx.read_response(egui::Id::new(("card", true, id)))
+            .unwrap_or_else(|| panic!("应绘制可点击的常驻图标 {id}")).rect;
+        assert!(rect.is_positive(), "{id} 命中区应有效：{rect:?}");
+        let pos = rect.center();
+        // 手指按下：触控层只记下起点，系统把触摸提升为鼠标按下并命中常驻图标。
+        touch_tick(&mut h, vec![
+            touch_event(1, Start, pos),
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() },
+        ]);
+        assert!(!h.app.open, "仅按下常驻图标不展开，等抬起点击");
+        // 手指抬起：触控层识别为轻点，同时鼠标抬起触发常驻图标原有的页面跳转。
+        touch_tick(&mut h, vec![
+            touch_event(1, End, pos),
+            egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() },
+        ]);
+        assert!(h.app.open, "触摸轻点常驻图标应展开岛仔（page={target}）");
+        assert_eq!(h.app.page(), target, "触摸点击天气/系统性能图标应进入对应页面");
+        for _ in 0..40 { h.cursor = None; h.frame(vec![]); }
+        assert!(h.app.open && h.app.progress() > 0.9);
+        assert_eq!(h.app.page(), target, "展开后应保持在点击的常驻页面（page={target}）");
+    }
+}
+
+#[test]
+fn touch_tap_expands_first_page_from_page_management() {
+    use egui::TouchPhase::*;
+    // 1. 页面管理把邮箱（5）排在第一位，当前页停在音乐（0）：点击岛仔应切到第一个页面。
+    let mut h = H::new();
+    h.app.settings.page_order = [5, 2, 0, 1, 3, 4, 6, 7, 8, 11, 9, 10];
+    h.frame(vec![]);
+    assert_eq!(h.app.page(), 0);
+    assert!(!h.app.open);
+    // 避开顶部时间区域（新逻辑中点击时间区域会打开时光岛），点击岛体其它位置仍进入第一个页面。
+    let hit = h.hit;
+    let pill = Pos2::new(hit.left() + 8.0, hit.center().y);
+    touch_tap(&mut h, 1, pill);
+    assert!(h.app.open, "点击岛仔应展开");
+    assert_eq!(h.app.page(), 5, "默认点击展开应进入页面管理中的第一个页面");
+    for _ in 0..40 { h.cursor = None; h.frame(vec![]); }
+    assert!(h.app.open && h.app.page() == 5, "展开后应保持在第一个页面");
+    // 展开后翻到别的页面再收起，下一次点击岛仔仍应回到页面管理的第一个页面。
+    let panel = h.hit.center();
+    touch_tick(&mut h, vec![touch_event(2, Start, panel)]);
+    touch_tick(&mut h, vec![touch_event(2, Move, panel - egui::vec2(60.0, 0.0))]);
+    touch_tick(&mut h, vec![touch_event(2, End, panel - egui::vec2(60.0, 0.0))]);
+    assert_ne!(h.app.page(), 5, "向左滑动应切到下一页");
+    touch_tick(&mut h, vec![touch_event(3, Start, panel)]);
+    touch_tick(&mut h, vec![touch_event(3, Move, panel - egui::vec2(0.0, 30.0))]);
+    touch_tick(&mut h, vec![touch_event(3, End, panel - egui::vec2(0.0, 30.0))]);
+    assert!(!h.app.open, "上滑应收回岛仔");
+    for _ in 0..40 { h.cursor = None; h.frame(vec![]); }
+    let pill = Pos2::new(h.hit.left() + 8.0, h.hit.center().y);
+    touch_tap(&mut h, 4, pill);
+    assert!(h.app.open && h.app.page() == 5, "再次点击展开仍应回到第一个页面");
+
+    // 2. 第一个页面被关闭后，点击展开落到页面管理里下一个可用页面（专注=2）。
+    let mut h = H::new();
+    h.app.settings.page_order = [5, 2, 0, 1, 3, 4, 6, 7, 8, 11, 9, 10];
+    h.app.settings.visible_pages[5] = false;
+    h.frame(vec![]);
+    assert_eq!(h.app.page(), 0);
+    let hit = h.hit;
+    let pill = Pos2::new(hit.left() + 8.0, hit.center().y);
+    touch_tap(&mut h, 5, pill);
+    assert!(h.app.open);
+    assert_eq!(h.app.page(), 2, "应跳过已关闭的页面并打开首个可用页面");
+
+    // 3. 全屏隐藏时点击唤出同样进入页面管理的第一个页面。
+    let mut h = H::new();
+    h.app.settings.page_order = [5, 2, 0, 1, 3, 4, 6, 7, 8, 11, 9, 10];
+    h.frame(vec![]);
+    let pill = h.hit.center();
+    h.fullscreen = true;
+    for _ in 0..10 { h.cursor = None; h.frame(vec![]); }
+    assert!(!h.app.open && h.app.page() == 0);
+    touch_tap(&mut h, 6, pill);
+    assert!(h.app.open && h.app.touch_revealed());
+    assert_eq!(h.app.page(), 5, "全屏隐藏时点击唤出也应进入第一个页面");
+
+    // 4. 原生轻点兜底路径同样进入第一个页面。
+    let mut h = H::new();
+    h.app.settings.page_order = [5, 2, 0, 1, 3, 4, 6, 7, 8, 11, 9, 10];
+    h.app.touch_gesture(crate::touch::Gesture::NativeTap);
+    h.frame(vec![]);
+    assert!(h.app.open);
+    assert_eq!(h.app.page(), 5, "原生轻点兜底也应进入第一个页面");
+}
+
+#[test]
+fn touch_collapse_in_fullscreen_minimal_does_not_reopen_from_strip_cursor() {
+    use egui::TouchPhase::*;
+    let mut h = H::new();
+    h.app.settings.minimal = true;
+    h.fullscreen = true;
+    h.app.settings.hide_fullscreen = false;
+    h.app.settings.fullscreen_game_guard = false;
+    h.cursor = None;
+    for _ in 0..15 { h.frame(vec![]); }
+    let pill = h.hit.center();
+    // 点击最小显示条展开
+    touch_tap(&mut h, 1, pill);
+    for _ in 0..25 { h.cursor = None; h.frame(vec![]); }
+    assert!(h.app.open, "点击最小显示条应展开岛仔");
+    let panel = h.hit.center();
+    // 上滑收起
+    touch_tick(&mut h, vec![touch_event(2, Start, panel)]);
+    touch_tick(&mut h, vec![touch_event(2, Move, panel - egui::vec2(0.0, 30.0))]);
+    touch_tick(&mut h, vec![touch_event(2, End, panel - egui::vec2(0.0, 30.0))]);
+    assert!(!h.app.open, "展开后上滑应立即收起");
+    // 触摸收起后，系统提升光标可能还停在顶部最小显示条上；不得因此再次悬停弹出。
+    for _ in 0..70 { h.cursor = Some(pill); h.frame(vec![]); }
+    assert!(!h.app.open, "全屏最小模式下触摸上滑收起后不得被残留光标再次弹开");
+    // 指针真正离开岛体一段时间后，普通鼠标悬停应恢复。
+    for _ in 0..30 { h.cursor = Some(egui::pos2(20.0, 150.0)); h.frame(vec![]); }
+    for _ in 0..70 { h.cursor = Some(pill); h.frame(vec![]); }
+    assert!(h.app.open, "悬停守卫释放后，普通鼠标悬停展开应照旧可用");
+}
+
+#[test]
+fn touch_fullscreen_hidden_tap_reveal_swipe_up_collapse_stays_hidden_and_blank_tap_closes() {
+    use egui::TouchPhase::*;
+    let mut h = H::new();
+    h.app.settings.minimal = true;
+    h.fullscreen = true;
+    h.app.settings.hide_fullscreen = true;
+    h.cursor = None;
+    for _ in 0..15 { h.frame(vec![]); }
+    let pill = h.hit.center();
+    // 全屏隐藏时点击原本显示区域唤出
+    touch_tap(&mut h, 1, pill);
+    for _ in 0..20 { h.cursor = None; h.frame(vec![]); }
+    assert!(h.app.open && h.app.touch_revealed(), "全屏隐藏时点击应唤出岛仔");
+    // 全屏应用空白处点一下应及时收起并回到隐藏
+    crate::touch::note_blank_tap();
+    for _ in 0..12 { h.cursor = Some(pill); h.frame(vec![]); }
+    assert!(!h.app.open && !h.app.touch_revealed(), "全屏唤出后点空白处应立即收起");
+    // 再次点击唤出，再上滑收起，不得因残留光标/触摸状态立刻弹回
+    touch_tap(&mut h, 2, pill);
+    for _ in 0..20 { h.cursor = None; h.frame(vec![]); }
+    assert!(h.app.open && h.app.touch_revealed());
+    let panel = h.hit.center();
+    touch_tick(&mut h, vec![touch_event(3, Start, panel)]);
+    touch_tick(&mut h, vec![touch_event(3, Move, panel - egui::vec2(0.0, 30.0))]);
+    touch_tick(&mut h, vec![touch_event(3, End, panel - egui::vec2(0.0, 30.0))]);
+    assert!(!h.app.open && !h.app.touch_revealed(), "全屏唤出后上滑应收起");
+    for _ in 0..50 { h.cursor = Some(pill); h.frame(vec![]); }
+    assert!(!h.app.open, "全屏隐藏状态上滑收起后不得再次弹出");
+}
+
+#[test]
+fn click_or_tap_time_area_opens_time_island_with_first_page_fallback() {
+    use crate::app::{MAIL_PAGE, TIME_ISLAND_PAGE};
+    use egui::TouchPhase::*;
+    let order = [5, 2, 0, 1, 3, 4, 6, 7, 8, 11, 9, 10];
+
+    // 1. 收起状态触摸轻点顶部时间区域：开启时光岛时直接打开时光岛。
+    let mut h = H::new();
+    h.app.settings.page_order = order;
+    h.app.set_page_visible(TIME_ISLAND_PAGE, true);
+    h.frame(vec![]);
+    let time = h.ctx.read_response(egui::Id::new(("card", true, "header-time")))
+        .expect("收起状态应提供时间区域点击入口").rect;
+    assert!(time.is_positive(), "时间区域命中区应有效：{time:?}");
+    touch_tap(&mut h, 1, time.center());
+    assert!(h.app.open, "点击时间区域应展开岛仔");
+    assert_eq!(h.app.page(), TIME_ISLAND_PAGE, "点击时间区域应打开时光岛");
+    for _ in 0..40 { h.cursor = None; h.frame(vec![]); }
+    assert!(h.app.open && h.app.page() == TIME_ISLAND_PAGE, "展开后应停留在时光岛");
+
+    // 2. Windows 触摸同时提升为指针事件时，同样只打开时光岛，不落到第一个页面。
+    let mut h = H::new();
+    h.app.settings.page_order = order;
+    h.frame(vec![]);
+    let time = h.ctx.read_response(egui::Id::new(("card", true, "header-time"))).unwrap().rect;
+    let pos = time.center();
+    touch_tick(&mut h, vec![
+        touch_event(1, Start, pos),
+        egui::Event::PointerMoved(pos),
+        egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() },
+    ]);
+    assert!(!h.app.open, "仅按下时间区域不展开");
+    touch_tick(&mut h, vec![
+        touch_event(1, End, pos),
+        egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() },
+    ]);
+    assert!(h.app.open && h.app.page() == TIME_ISLAND_PAGE, "触摸提升指针点击时间区域应打开时光岛");
+
+    // 3. 鼠标点击时间区域同样打开时光岛。
+    let mut h = H::new();
+    h.app.settings.page_order = order;
+    h.frame(vec![]);
+    let time = h.ctx.read_response(egui::Id::new(("card", true, "header-time"))).unwrap().rect;
+    h.click(time.center());
+    assert!(h.app.open && h.app.page() == TIME_ISLAND_PAGE, "鼠标点击时间区域应打开时光岛");
+
+    // 4. 时光岛模块关闭时，点击时间区域仍打开页面管理中的第一个可用页面，而不是弹出页面设置。
+    let mut h = H::new();
+    h.app.settings.page_order = order;
+    h.app.set_page_visible(TIME_ISLAND_PAGE, false);
+    h.frame(vec![]);
+    let time = h.ctx.read_response(egui::Id::new(("card", true, "header-time"))).unwrap().rect;
+    touch_tap(&mut h, 2, time.center());
+    assert!(h.app.open, "未安装时光岛时点击时间区域仍应展开岛仔");
+    assert_eq!(h.app.page(), MAIL_PAGE, "未安装时光岛时应打开页面管理中的第一个可用页面");
+    assert!(!h.app.settings_open, "未安装时光岛时不应跳去设置窗口");
+
+    // 5. 开启时光岛时，点击时间区域之外的岛体仍保持原有逻辑：打开第一个页面。
+    let mut h = H::new();
+    h.app.settings.page_order = order;
+    h.app.set_page_visible(TIME_ISLAND_PAGE, true);
+    h.frame(vec![]);
+    let time = h.ctx.read_response(egui::Id::new(("card", true, "header-time"))).unwrap().rect;
+    let outside = Pos2::new(h.hit.left() + 8.0, time.center().y);
+    touch_tap(&mut h, 3, outside);
+    assert!(h.app.open && h.app.page() == MAIL_PAGE, "点击时间区域之外仍应打开第一个页面");
+}
+
+#[test]
+fn reminder_confirm_buttons_do_not_expand_island_under_touch() {
+    use egui::TouchPhase::*;
+    let pointer = |pos: Pos2, pressed: bool| egui::Event::PointerButton {
+        pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default(),
+    };
+    let show_water = |h: &mut H| {
+        h.cursor = None;
+        h.frame(vec![]);
+        h.app.alert("喝水时间到了", "喝点水吧", 2, false);
+        for _ in 0..60 { h.cursor = None; h.frame(vec![]); }
+        assert!(h.app.notice.is_some() && !h.app.open, "喝水横幅应显示在收起状态的岛上");
+    };
+
+    // 1. 手指点“知道了”：既处理提醒，也不能在帧末把岛仔意外展开。
+    let mut h = H::new();
+    show_water(&mut h);
+    let button = h.ctx.read_response(egui::Id::new(("card", true, "water-confirm-read")))
+        .expect("喝水提醒应提供“知道了”按钮").rect.center();
+    touch_tick(&mut h, vec![
+        touch_event(1, Start, button),
+        egui::Event::PointerMoved(button),
+        pointer(button, true),
+    ]);
+    assert!(!h.app.open, "仅按下提醒按钮不展开岛仔");
+    touch_tick(&mut h, vec![touch_event(1, End, button), pointer(button, false)]);
+    assert!(!h.app.health_pending[0], "点击“知道了”应正常确认喝水提醒");
+    assert!(h.app.notice.is_none(), "提醒横幅应正常关闭");
+    assert!(!h.app.open, "点击喝水提醒确认按钮不能触发岛仔展开");
+    for _ in 0..30 { h.cursor = None; h.frame(vec![]); }
+    assert!(!h.app.open, "确认后多帧也不应补弹展开");
+
+    // 2. 手指点“喝一口”：记录饮水，同样不展开岛仔。
+    let mut h = H::new();
+    show_water(&mut h);
+    let button = h.ctx.read_response(egui::Id::new(("card", true, "water-confirm")))
+        .expect("喝水提醒应提供“喝一口”按钮").rect.center();
+    touch_tick(&mut h, vec![
+        touch_event(1, Start, button),
+        egui::Event::PointerMoved(button),
+        pointer(button, true),
+    ]);
+    touch_tick(&mut h, vec![touch_event(1, End, button), pointer(button, false)]);
+    assert!(h.app.water.drunk_ml > 0, "点击“喝一口”应记录饮水");
+    assert!(h.app.notice.is_none() && !h.app.health_pending[0]);
+    assert!(!h.app.open, "点击“喝一口”不能触发岛仔展开");
+
+    // 3. 手指点提醒左侧确认区（整块提醒确认区域）：同样只确认提醒，不展开岛仔。
+    let mut h = H::new();
+    show_water(&mut h);
+    let confirm = h.ctx.read_response(egui::Id::new(("card", true, "health-notice-confirm")))
+        .expect("健康提醒左侧应有确认区域").rect.center();
+    touch_tick(&mut h, vec![
+        touch_event(1, Start, confirm),
+        egui::Event::PointerMoved(confirm),
+        pointer(confirm, true),
+    ]);
+    touch_tick(&mut h, vec![touch_event(1, End, confirm), pointer(confirm, false)]);
+    assert!(!h.app.health_pending[0] && h.app.notice.is_none());
+    assert!(!h.app.open, "点击提醒确认区域不能触发岛仔展开");
+
+    // 4. 原生轻点兜底与确认点击同帧到达，或作为同一次触摸的迟到事件到达，都不能二次展开。
+    let mut h = H::new();
+    show_water(&mut h);
+    let button = h.ctx.read_response(egui::Id::new(("card", true, "water-confirm-read"))).unwrap().rect.center();
+    h.cursor = Some(button);
+    h.frame(vec![egui::Event::PointerMoved(button)]);
+    h.frame(vec![pointer(button, true)]);
+    h.app.touch_hold();
+    h.app.touch_gesture(crate::touch::Gesture::NativeTap);
+    h.frame(vec![pointer(button, false)]);
+    assert!(!h.app.health_pending[0] && h.app.notice.is_none());
+    assert!(!h.app.open, "原生轻点兜底与确认点击同帧到达时不能展开岛仔");
+    h.cursor = None;
+    h.app.touch_hold();
+    h.app.touch_gesture(crate::touch::Gesture::Tap(button.x, button.y));
+    h.frame(vec![]);
+    assert!(!h.app.open, "同一次触摸迟到的 Tap 不能在确认后把岛仔展开");
+    h.app.touch_hold();
+    h.app.touch_gesture(crate::touch::Gesture::NativeTap);
+    h.frame(vec![]);
+    assert!(!h.app.open, "同一次触摸迟到的 NativeTap 不能在确认后把岛仔展开");
+    for _ in 0..20 { h.cursor = None; h.frame(vec![]); }
+    let hit = h.hit;
+    let pill = Pos2::new(hit.left() + 8.0, hit.center().y);
+    touch_tap(&mut h, 2, pill);
+    assert!(h.app.open, "防误触窗口结束后，轻点岛仔仍应正常展开");
 }

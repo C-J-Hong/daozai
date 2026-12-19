@@ -206,11 +206,10 @@ impl Backdrop {
     }
 
     /// 原生窗口确认截图排除后，返回与当前几何对齐的底片。
-    /// 暂缺底片时返回空值，运行时按重试时间重新采样；原生捕获错误交由宿主处理。
+    /// 已经正常采样过的会话在切换桌面后重试，首次初始化失败仍交由宿主提示。
     pub(super) fn capture(&mut self, geometry: Geometry) -> Result<Option<&CleanPlate>, &str> {
         if self.failed.is_none() {
             if let Err(error) = self.capture_frame(geometry) {
-                log(&format!("抓屏失败，退回基础皮肤：{error}"));
                 self.fail(error);
             }
         }
@@ -221,9 +220,18 @@ impl Backdrop {
     }
 
     fn fail(&mut self, error: String) {
-        self.source = None;
-        self.plate = None;
-        self.failed = Some(error);
+        if self.revision == 0 && self.retry_delay.is_zero() {
+            log(&format!("抓屏失败，退回基础皮肤：{error}"));
+            self.source = None;
+            self.plate = None;
+            self.failed = Some(error);
+        } else {
+            if self.retry_delay.is_zero() {
+                log(&format!("桌面采样中断，暂用基础皮肤并重试：{error}"));
+            }
+            self.wgc_monitor = None;
+            self.retry(Instant::now());
+        }
     }
 
     fn capture_frame(&mut self, geometry: Geometry) -> Result<(), String> {
@@ -374,14 +382,18 @@ impl Backdrop {
                 self.wgc_monitor = Some(source.monitor);
                 log("DXGI 未能提供可用底片，改用 WGC");
             }
-            self.source = None;
-            self.plate = None;
-            self.waiting_since = None;
-            self.saw_rejected_frame = false;
-            self.retry_delay = (self.retry_delay * 2)
-                .clamp(Duration::from_millis(500), Duration::from_secs(8));
-            self.retry_at = Some(now + self.retry_delay);
+            self.retry(now);
         }
+    }
+
+    fn retry(&mut self, now: Instant) {
+        self.source = None;
+        self.plate = None;
+        self.waiting_since = None;
+        self.saw_rejected_frame = false;
+        self.retry_delay = (self.retry_delay * 2)
+            .clamp(Duration::from_millis(500), Duration::from_secs(8));
+        self.retry_at = Some(now + self.retry_delay);
     }
 }
 
@@ -905,6 +917,24 @@ mod tests {
         backdrop.apply_sample(geometry, retry, Some(plate(geometry).bgra));
         assert!(backdrop.current(geometry).is_some());
         assert!(backdrop.retry_at().is_none());
+    }
+
+    #[test]
+    fn desktop_switch_retries_after_a_working_capture_and_keeps_the_material() {
+        let geometry = geometry();
+        let mut backdrop = Backdrop::default();
+        backdrop.apply_sample(geometry, Instant::now(), Some(plate(geometry).bgra));
+        for delay in [500, 1000, 2000, 4000, 8000, 8000] {
+            backdrop.fail("安全桌面暂不可用".into());
+            assert!(backdrop.failed.is_none());
+            assert!(backdrop.current(geometry).is_none());
+            assert_eq!(backdrop.retry_delay, Duration::from_millis(delay));
+        }
+        let retry = backdrop.retry_at().unwrap();
+        backdrop.apply_sample(geometry, retry, Some(plate(geometry).bgra));
+        assert!(backdrop.current(geometry).is_some());
+        assert!(backdrop.retry_at().is_none());
+        assert_eq!(backdrop.retry_delay, Duration::ZERO);
     }
 
     #[test]
