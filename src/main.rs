@@ -56,6 +56,11 @@ struct Shell {
     horizontal_width: f32,
     /// 上次定位时的目标屏幕、水平位置与 OLED 像素偏移；变化后立即重新定位，不等下一次轮询。
     placement_key: (String, i32, daozai::model::Dock, bool, (i32, i32)),
+    /// 任务栏模式的空位监视，以及窗口当前采用的画布中线和高度。
+    #[cfg(windows)]
+    taskbar_watch: Option<daozai::taskbar_lane::Watch>,
+    #[cfg(windows)]
+    placed_lane: Option<(i32, f32)>,
     /// OLED 像素偏移当前实际使用的位移；展开、拖拽、隐藏时保持不变。
     #[cfg(windows)]
     oled_shift: (i32, i32),
@@ -428,6 +433,10 @@ impl Shell {
             #[cfg(windows)] horizontal_width:app::WIN_W,
             placement_key: (String::new(), 0, daozai::model::Dock::Top, true, (0, 0)),
             #[cfg(windows)]
+            taskbar_watch: None,
+            #[cfg(windows)]
+            placed_lane: None,
+            #[cfg(windows)]
             oled_shift: (0, 0),
             win_x: 0.0,
             sys: (None, false, PollClock::default()),
@@ -678,7 +687,7 @@ impl eframe::App for Shell {
                 self.horizontal_width = width;
                 self.placement_at = PollClock::default();
             }
-            egui::vec2(width + app::CANVAS_W - app::WIN_W, app::WIN_H)
+            egui::vec2(width + app::CANVAS_W - app::WIN_W, self.app.canvas_height())
         };
         input.screen_rect=Some(egui::Rect::from_min_size(Pos2::ZERO,size));
     }
@@ -783,7 +792,24 @@ impl eframe::App for Shell {
             self.app.displays=daozai::display_layout::connected();
         }
         #[cfg(windows)]
-        let display=daozai::display_layout::selected(&self.app.displays,self.app.island_display_id());
+        let display=daozai::display_layout::selected(&self.app.displays,self.app.island_display_id()).cloned();
+        #[cfg(windows)]
+        let display=display.as_ref();
+        #[cfg(windows)]
+        {
+            let wanted=self.app.settings.in_taskbar();
+            if wanted!=self.taskbar_watch.is_some() {
+                let ctx=ctx.clone();
+                self.taskbar_watch=wanted.then(||daozai::taskbar_lane::Watch::start(move||ctx.request_repaint_of(egui::ViewportId::ROOT)));
+            }
+            // 自动隐藏的任务栏没有固定空位，先按底部停靠处理。
+            let slot=display.filter(|d|d.auto_bottom==0)
+                .and_then(|d|self.taskbar_watch.as_ref()?.slot(d,self.native.as_ref()?.handle(),self.hidden));
+            self.app.set_taskbar_slot(slot);
+            self.app.update_taskbar_lane(display.map(|d|d.bounds),ctx.pixels_per_point());
+        }
+        #[cfg(windows)]
+        let lane=self.app.taskbar_placement();
         #[cfg(windows)]
         let island_scale=display.map_or_else(||self.app.settings.island_scale(),|d|self.app.island_scale_on(d,ctx.zoom_factor()));
         #[cfg(windows)]
@@ -808,19 +834,20 @@ impl eframe::App for Shell {
         }
         mark!("帧间隔等待");
         #[cfg(windows)]
-        let bounds=display.map(|d|d.dock_bounds(self.app.settings.dock,self.app.settings.avoids_top_bar()));
+        let bounds=display.map(|d|if lane.is_some() {d.bounds} else {d.dock_bounds(self.app.settings.dock,self.app.settings.avoids_top_bar())});
         #[cfg(windows)]
         if self.app.settings.dock==daozai::model::Dock::Bottom && display.is_some_and(|d|d.auto_bottom!=0) && !self.hidden {
             ctx.request_repaint_after(Duration::from_millis(32));
         }
         #[cfg(windows)]
-        if !self.placed || refresh || self.placed_bounds!=bounds || self.placement_scale!=ctx.pixels_per_point() || self.placement_key!=placement_key {
+        if !self.placed || refresh || self.placed_lane!=lane || self.placed_bounds!=bounds || self.placement_scale!=ctx.pixels_per_point() || self.placement_key!=placement_key {
             self.placement_scale=ctx.pixels_per_point();
             let moving_display=self.placed && (self.app.dragging_position() || self.placement_key.0!=placement_key.0);
             self.placement_key=placement_key;
             let scale=display.filter(|_|moving_display).map_or(self.placement_scale,|d|d.scale(island_scale*ctx.zoom_factor()));
-            if bounds.is_some_and(|b|self.native.as_mut().is_some_and(|w|w.place_on_display(scale,b,offset,self.app.settings.dock,shift,self.horizontal_width))) {
+            if bounds.is_some_and(|b|self.native.as_mut().is_some_and(|w|w.place_on_display(scale,b,offset,self.app.settings.dock,shift,self.horizontal_width,lane))) {
                 self.placed_bounds=bounds;
+                self.placed_lane=lane;
                 if !self.placed {
                     diagnostics::startup("目标屏幕物理坐标定位完成，已请求显示");
                     self.placed=true;
@@ -1073,7 +1100,7 @@ impl eframe::App for Shell {
                 let width = self.horizontal_width;
                 #[cfg(not(windows))]
                 let width = app::WIN_W;
-                let size=if self.app.settings.dock.is_side() {egui::vec2(daozai::side_dock::SIDE_W,daozai::side_dock::SIDE_H)} else {egui::vec2(width,app::WIN_H)};
+                let size=if self.app.settings.dock.is_side() {egui::vec2(daozai::side_dock::SIDE_W,daozai::side_dock::SIDE_H)} else {egui::vec2(width,self.app.canvas_height())};
                 let win = egui::Rect::from_min_size(ui.max_rect().min,size);
                 let mut draw = || self.app.frame(ui, win, &env);
                 #[cfg(all(windows, feature = "sdk-material"))]
@@ -1118,16 +1145,17 @@ impl eframe::App for Shell {
         {
             // 先处理本帧输入和动画，再决定是否移动，避免悬停或按下的首帧仍使用旧状态。
             let hovering=env.cursor.is_some_and(|p|out.hit.contains(p)||out.notice_hit.is_some_and(|r|r.contains(p)));
-            let shift=if !self.app.settings.oled_shift {(0,0)}
+            let shift=if !self.app.settings.oled_shift || lane.is_some() {(0,0)}
                 else if !hidden_now && !hovering && self.app.oled_shift_idle(ctx) {
                     ctx.request_repaint_after(daozai::oled_shift::until_next_step(self.t0.elapsed()));
                     let target=daozai::oled_shift::shift(true,self.app.settings.dock,self.t0.elapsed());
                     daozai::oled_shift::toward(self.oled_shift,target)
                 } else {self.oled_shift};
+            if lane.is_some() {self.oled_shift=shift;}
             if shift!=self.oled_shift {
                 self.oled_shift=shift;
                 let display=daozai::display_layout::selected(&self.app.displays,self.app.island_display_id());
-                if display.is_some_and(|d|self.native.as_mut().is_some_and(|w|w.place_on_display(ctx.pixels_per_point(),d.dock_bounds(self.app.settings.dock,self.app.settings.avoids_top_bar()),self.app.placement_offset(),self.app.settings.dock,shift,self.horizontal_width))) {
+                if display.is_some_and(|d|self.native.as_mut().is_some_and(|w|w.place_on_display(ctx.pixels_per_point(),d.dock_bounds(self.app.settings.dock,self.app.settings.avoids_top_bar()),self.app.placement_offset(),self.app.settings.dock,shift,self.horizontal_width,None))) {
                     self.placement_key.4=shift;
                 }
                 ctx.request_repaint();
@@ -1241,7 +1269,7 @@ impl eframe::App for Shell {
                 ctx.request_repaint_after(wait);
             }
             let pill_hover=(interactive && out.resident_clip.is_some()
-                && self.app.settings.island_shape==daozai::model::IslandShape::Pill).then_some(out.hit);
+                && self.app.pill()).then_some(out.hit);
             let outside_hover_cursor=env.desktop_cursor.filter(|_| interactive && out.watch_outside_hover);
             let hover_start=Instant::now();
             native.watch_outside_hover(pill_hover,outside_hover_cursor,ppp,self.app.settings.dock);
@@ -1250,6 +1278,7 @@ impl eframe::App for Shell {
             window_timings=Some((timings,hover_start-repaint_start,now-hover_start));
             _frame.root_window_offset=native.paint_offset();
             native.set_page_scroll_area(out.page_scroll_area.filter(|_| interactive && out.expanded),ppp);
+            if let Some(slot)=self.app.taskbar_slot().filter(|_|!hidden_now) {native.keep_above_taskbar(slot.window);}
             if !hidden_now && self.app.settings.dock==daozai::model::Dock::Top {
                 if refresh || foreground_changed {native.yield_to_meeting_bar();}
                 let on_top=self.app.settings.avoid_top_bar && self.app.settings.top_bar_on_top;

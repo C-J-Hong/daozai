@@ -4017,15 +4017,23 @@ impl App {
                             if !self.settings.display_id.is_empty()&&!follow_cursor&&selected.is_none(){settings_hint(ui,crate::tr!("暂时显示在主屏，重新连接所选屏幕后自动恢复。", "Using the primary display until the selected display reconnects."));}
                             ui.separator();
                             // 停靠边缘：上下为横向；左右为竖向排列，展开面板从边缘滑出。
-                            let docks:Vec<(crate::model::Dock,&str)>=crate::model::Dock::ALL.iter().map(|d|(*d,d.label())).collect();
+                            let mut docks:Vec<((crate::model::Dock,bool),&str)>=crate::model::Dock::ALL.iter().map(|d|((*d,false),d.label())).collect();
+                            docks.push(((crate::model::Dock::Bottom,true),crate::tr!("任务栏", "Taskbar")));
                             settings_search_focus::row(ui, Target::Dock, |ui| settings_control_row_right(ui,crate::tr!("停靠", "Dock"),|ui|{
                                 // 换边后偏移的含义变了（水平 ↔ 上下），回到居中。
-                                if settings_segmented(ui,&mut self.settings.dock,&docks,64.0) {self.settings.island_offset=0;}
+                                let mut dock=(self.settings.dock,self.settings.in_taskbar());
+                                if settings_segmented(ui,&mut dock,&docks,52.0) {
+                                    (self.settings.dock,self.settings.taskbar)=dock;
+                                    self.settings.island_offset=0;
+                                }
                             }));
                             if self.settings.dock.is_side() {settings_hint(ui,crate::tr!("左右停靠时竖向排列；吉祥物和岛上歌词在顶部或底部停靠时显示。", "Side docking uses a vertical layout. Dock at the top or bottom for the mascot and lyrics."));}
+                            let taskbar=self.settings.in_taskbar();
+                            if taskbar {settings_hint(ui,crate::tr!("收起时放进任务栏的空位，展开后停在任务栏上方。位置按空位自动选择；任务栏放不下或设为自动隐藏时，按底部停靠显示。", "Sits in a free area of the taskbar and opens above it. The spot is chosen automatically. If there is no room or the taskbar auto-hides, the island docks at the bottom."));}
                             let side=self.settings.dock.is_side();
                             settings_search_focus::row(ui, if side { Target::VerticalPosition } else { Target::HorizontalPosition }, |ui| settings_control_row(ui,settings_text(if side { VERTICAL_POSITION_LABEL } else { HORIZONTAL_POSITION_LABEL }),56.0,|ui|{
                                 ui.horizontal_wrapped(|ui|{
+                                    if taskbar {ui.disable();}
                                     let limit=crate::model::ISLAND_OFFSET_MAX;
                                     let offset=&mut self.settings.island_offset;
                                     let (less,more,less_tip,more_tip)=if side{("↑","↓",crate::tr!("向上微调", "Move Up"),crate::tr!("向下微调", "Move Down"))}else{("←","→",crate::tr!("向左微调", "Move Left"),crate::tr!("向右微调", "Move Right"))};
@@ -4040,7 +4048,7 @@ impl App {
                             let offset=self.settings.island_offset;
                             let (less,more)=if side{(crate::tr!("偏上", "Up"),crate::tr!("偏下", "Down"))}else{(crate::tr!("偏左", "Left"),crate::tr!("偏右", "Right"))};
                             let position=match offset {0=>crate::tr!("居中", "Centered").to_string(),o if o<0=>format!("{less} {}%",-o),o=>format!("{more} {o}%")};
-                            settings_hint(ui,&crate::tr!("当前：{position}。也可以展开后按住日期时间直接拖动。", "Position: {position}. Drag the date and time in the expanded view to move the island.";));
+                            if !taskbar {settings_hint(ui,&crate::tr!("当前：{position}。也可以展开后按住日期时间直接拖动。", "Position: {position}. Drag the date and time in the expanded view to move the island.";));}
                             ui.separator();
                             settings_search_focus::row(ui, Target::TopBar, |ui| setting_row(ui,crate::tr!("顶栏适配", "Top Bar"),crate::tr!("顶部有菜单栏或任务栏时使用", "Use when a menu bar or taskbar is docked at the top"),&mut self.settings.avoid_top_bar));
                             if self.settings.avoid_top_bar {

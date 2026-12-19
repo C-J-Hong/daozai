@@ -1000,7 +1000,7 @@ pub struct App {
     /// 上一帧的岛体命中区（画布逻辑坐标）。
     last_hit: Rect,
     /// 上一帧岛仔实际显示区域（画布逻辑坐标），用于校验点击是否落在岛仔显示区域内。
-    last_island: Rect,
+    pub(crate) last_island: Rect,
     /// 上一帧收起状态顶部时钟/日期区域（画布逻辑坐标），用于轻点时间区域打开时光岛。
     last_time_rect: Rect,
     pub(crate) reveal: f32,
@@ -1122,6 +1122,11 @@ pub struct App {
     pub settings_open:bool,
     settings_window:std::sync::Arc<std::sync::Mutex<crate::settings_window::State>>,
     pub displays:Vec<crate::display_layout::Display>,
+    /// 任务栏里的空位；为 None 时按普通停靠显示。
+    taskbar_slot:Option<crate::taskbar_lane::Slot>,
+    pub(crate) taskbar_lane:Option<crate::taskbar_lane::Lane>,
+    /// 0 = 落在任务栏里，1 = 停在任务栏上沿（展开或横幅）。
+    pub(crate) taskbar_lift:Spring,
     browser_at_top:bool,
     browser_minimal_active:bool,
     /// 「跟随鼠标」的换屏状态与光标所在的屏幕。
@@ -1423,7 +1428,7 @@ impl App {
             mouse_passthrough_enabled: false,
             #[cfg(windows)]
             island_hotkey_error: false,
-            forced_open_until:0.0, settings_open:false, settings_window:std::sync::Arc::new(std::sync::Mutex::new(crate::settings_window::State::load())), displays:Vec::new(), browser_at_top:false, browser_minimal_active:false, follow:Default::default(), cursor_display:None, glass_tint:0.0, fluid:Default::default(), fluid_origin:Pos2::ZERO, fluid_art:None, fluid_title:String::new(), screen:None, horizontal_width:WIN_W, settings_focus_requested:false, settings_tab:0, settings_category:0, messenger_statuses:Default::default(), notification_apps:model::NotificationApps::load(), subpage:None, task_dialog:None,
+            forced_open_until:0.0, settings_open:false, settings_window:std::sync::Arc::new(std::sync::Mutex::new(crate::settings_window::State::load())), displays:Vec::new(), taskbar_slot:None, taskbar_lane:None, taskbar_lift:Spring::new(0.0,CLOSE.0,1.0), browser_at_top:false, browser_minimal_active:false, follow:Default::default(), cursor_display:None, glass_tint:0.0, fluid:Default::default(), fluid_origin:Pos2::ZERO, fluid_art:None, fluid_title:String::new(), screen:None, horizontal_width:WIN_W, settings_focus_requested:false, settings_tab:0, settings_category:0, messenger_statuses:Default::default(), notification_apps:model::NotificationApps::load(), subpage:None, task_dialog:None,
             listener_status: crate::tr!("尚未连接", "Not connected").into(),
             notification_bell_until: 0.0, notification_bell_at: -10.0, message_light: Default::default(), notice: None, hud_notice: None, hud_alpha: 0.0, notice_width:Spring::new(0.0,CLOSE.0,CLOSE.1), notice_details:false, pending_messengers:Vec::new(), messenger_scroll:0.0, alerts: Default::default(), history: Default::default(), pending: vec![],
             #[cfg(windows)]
@@ -2777,6 +2782,8 @@ impl App {
 
     fn island_lyrics_active(&self)->bool {
         if self.side() {return false;}
+        // 任务栏空位放不下歌词条时显示常驻内容。
+        if self.taskbar_lane.is_some_and(|lane|self.lyric_bar_width()>lane.width) {return false;}
         self.settings.island_lyrics && self.settings.visible_pages[0] && self.media.is_music() && self.media.playing
             && !self.browser_minimal_active && !self.follow.minimal()
     }
@@ -2925,7 +2932,7 @@ impl App {
     /// 收起时的弹簧：换屏后弹回原大小时，胶囊回弹更明显，刘海贴着屏幕边缘收敛得更稳。
     fn close_tune(&self)->(f32,f32) {
         if !self.follow.growing(self.t) {return CLOSE;}
-        if self.settings.island_shape==model::IslandShape::Pill {ARRIVE_PILL} else {ARRIVE_NOTCH}
+        if self.pill() {ARRIVE_PILL} else {ARRIVE_NOTCH}
     }
     pub(crate) fn pet_enabled(&self)->bool {self.settings.pet && !self.effective_minimal() && !self.side()}
     pub(crate) fn pet_space(&self)->f32 {if self.pet_enabled(){44.0}else{0.0}}
@@ -2995,6 +3002,8 @@ impl App {
         if width<=0.0 || height<=0.0 {return self.settings.island_scale();}
         let dpi=display.scale(zoom);
         let mut scale=self.settings.island_scale().min(width/(2.0*crate::display_layout::ISLAND_HALF_EXTENT*dpi));
+        // 胶囊连同悬停时的微胀都留在任务栏里。
+        if let Some(slot)=self.taskbar_slot {scale=scale.min(slot.height() as f32/((BAR_H*SWELL.1+4.0)*dpi));}
         if self.open {
             let margin=if self.side() {2.0*(FLARE+4.0)} else {PILL_GAP+2.0};
             scale=scale.min(height/((self.h.target+margin)*dpi));
@@ -3002,7 +3011,40 @@ impl App {
         scale.max(0.5)
     }
 
+    /// 岛体按胶囊绘制。任务栏里没有可贴的边，始终用胶囊。
+    pub fn pill(&self)->bool {self.taskbar_lane.is_some() || self.settings.island_shape==model::IslandShape::Pill}
+
+    pub fn set_taskbar_slot(&mut self,slot:Option<crate::taskbar_lane::Slot>) {self.taskbar_slot=slot;}
+
+    pub fn taskbar_slot(&self)->Option<crate::taskbar_lane::Slot> {self.taskbar_slot}
+
+    /// 按本帧的像素比换算任务栏空位。
+    pub fn update_taskbar_lane(&mut self,screen:Option<crate::display_layout::Bounds>,ppp:f32) {
+        let lane=self.taskbar_slot.zip(screen).and_then(|(slot,screen)|crate::taskbar_lane::Lane::new(&slot,screen,ppp));
+        if lane.is_some()!=self.taskbar_lane.is_some() {self.taskbar_lift.snap(if self.taskbar_raised() {1.0}else{0.0});}
+        self.taskbar_lane=lane;
+    }
+
+    /// 任务栏模式的画布中线（物理像素）和画布高度（逻辑点）。
+    pub fn taskbar_placement(&self)->Option<(i32,f32)> {self.taskbar_lane.map(|lane|(lane.center,self.canvas_height()))}
+
+    /// 横向停靠时的画布高度。任务栏模式下面板在任务栏上方，画布还要包含任务栏。
+    pub fn canvas_height(&self)->f32 {WIN_H+self.taskbar_lane.map_or(0.0,|lane|lane.height+PILL_GAP)}
+
+    /// 横幅和展开面板停在任务栏上沿，收起的胶囊落在任务栏中间。
+    fn taskbar_raised(&self)->bool {self.open || self.notice.is_some() && !self.compact_notices()}
+
+    /// 展开后胶囊原来的位置仍算悬停，鼠标从任务栏移向面板时不会收起。这里不接收点击。
+    fn taskbar_bridge(&self,win:Rect,panel:Rect)->Option<Rect> {
+        let lane=self.taskbar_lane.filter(|_|self.open)?;
+        let width=self.resident.target.width.min(self.resident_limit()).max(BAR_W_MIN);
+        let x=win.center().x+lane.body_center(width);
+        Some(Rect::from_min_max(Pos2::new(x-width/2.0,panel.bottom().min(win.bottom())),Pos2::new(x+width/2.0,win.bottom()+1.0)))
+    }
+
     pub fn requested_horizontal_width(&self) -> f32 {
+        // 任务栏空位决定收起宽度，不需要加宽画布。
+        if self.taskbar_lane.is_some() {return WIN_W;}
         let native=if !self.side()&&!self.wireless_resident().is_empty() {
             (self.resident.target.width+32.0+self.unread_stack_len(true)).max(WIN_W)
         } else {WIN_W};
@@ -3280,8 +3322,8 @@ impl App {
         self.update_island_lyric_layout(&ctx);
 
         // 胶囊皮肤悬浮在屏幕顶边下方。
-        let pill = self.settings.island_shape==model::IslandShape::Pill;
-        let top = win.top() + if pill { PILL_GAP } else { 0.0 };
+        let pill = self.pill();
+        let top = win.top() + self.side_gap();
         let bottom=self.dock()==model::Dock::Bottom;
         let orient=|r:Rect| if bottom {
             let axis=win.top()+win.bottom();
@@ -3353,7 +3395,8 @@ impl App {
         self.last_hit=hit;
         let page_before=self.page;
         let previous_menu=self.shelf_menu_rect.take();
-        let inside = !env.fullscreen_hidden && env.cursor.is_some_and(|c| hit.contains(c) || previous_menu.is_some_and(|r|r.contains(c)));
+        let bridge=self.taskbar_bridge(win,self.last_island);
+        let inside = !env.fullscreen_hidden && env.cursor.is_some_and(|c| hit.contains(c) || bridge.is_some_and(|r|r.contains(c)) || previous_menu.is_some_and(|r|r.contains(c)));
         let can_keep_hover = !env.fullscreen_hidden && !env.screen_locked && self.position_drag.is_none();
         if !can_keep_hover {
             self.hotkey_waiting_for_mouse = false;
@@ -3624,9 +3667,10 @@ impl App {
         let p = self.progress();
         let (sx, sy) = self.drag_scale();
         // 拿起放大不能超出透明画布，否则两端会被切掉。
-        let (max_w, max_h) = if side {(crate::side_dock::SIDE_W, crate::side_dock::SIDE_H)} else {(win.width(), WIN_H)};
+        let (max_w, max_h) = if side {(crate::side_dock::SIDE_W, crate::side_dock::SIDE_H)} else {(win.width(), win.height())};
         let (w, h) = ((self.w.pos * sx).min((max_w - 24.0).max(self.w.pos)), (self.h.pos * sy).min((max_h - 24.0).max(self.h.pos)));
         let panel = self.island_rect(win, w, h);
+        let top = win.top() + self.side_gap();
         let (offset,messenger_rect,notice_rect)=self.bar_parts(win,panel);
         let panel=panel.translate(offset);
         let cx=panel.center().x;
@@ -3966,7 +4010,7 @@ impl App {
             // 点击在本帧推进弹簧之后处理，先识别尚未同步的目标。
             && (self.water_view_t.target != self.water_view as f32 || !self.water_view_t.settled(1.0));
         let scrolling=previous_scroll.zip(self.content_scroll).is_some_and(|((old_id,old_y),(id,y))| old_id==id && old_y!=y);
-        let resizing=!self.w.settled(PW) || !self.h.settled(self.expanded_height());
+        let resizing=self.taskbar_lane.is_some() && !self.taskbar_lift.settled(1.0) || !self.w.settled(PW) || !self.h.settled(self.expanded_height());
         #[cfg(windows)]
         let shelf_visible=matches!(self.smart_shelf,crate::shelf_smart::SmartShelf::Idle);
         #[cfg(not(windows))]
@@ -4161,7 +4205,11 @@ impl App {
     fn hit_rect(&self, cx: f32, top: f32, p: f32) -> Rect {
         let r=self.hit_rect_base(cx,top,p);
         // 胶囊离屏幕顶边有一段空隙：把光标推到屏幕最顶端也要能唤出岛。
-        if self.settings.island_shape==model::IslandShape::Pill {Rect::from_min_max(Pos2::new(r.left(),r.top()-PILL_GAP),r.max)} else {r}
+        if self.pill() {
+            // 收起时一直延伸到屏幕边，展开后让出任务栏上的按钮。
+            let gap=if self.open {PILL_GAP}else{self.side_gap()};
+            Rect::from_min_max(Pos2::new(r.left(),r.top()-gap),r.max)
+        } else {r}
     }
 
     fn hit_rect_base(&self, cx: f32, top: f32, p: f32) -> Rect {
@@ -4239,6 +4287,7 @@ impl App {
         } else {
             self.screen.map_or(self.horizontal_width, |screen| screen.width().min(self.horizontal_width)) - 32.0
         };
+        let limit=self.taskbar_lane.map_or(limit,|lane|limit.min(lane.width));
         (limit - self.unread_stack_len(!self.side())).max(1.0)
     }
 
@@ -4266,6 +4315,10 @@ impl App {
         }else{
             Vec2::new(along(win.center().x,body.center().x,bounds.left()-body.left(),bounds.right()-body.right()),0.0)
         };
+        let offset=if let Some(lane)=self.taskbar_lane {
+            let slot=win.center().x+lane.body_center(body.width())-body.center().x;
+            Vec2::new(lerp(slot,offset.x,anim::clamp01(self.taskbar_lift.pos)),offset.y)
+        }else{offset};
         (offset,badge.map(|r|r.translate(offset)),notice.map(|r|r.translate(offset)))
     }
 
@@ -4536,7 +4589,7 @@ impl App {
     fn paint_body(&self,painter:&egui::Painter,rect:Rect,flare:f32,flare_h:f32,radius:f32,feather:f32) -> egui::layers::ShapeIdx {
         let skin=self.effective_skin();
         if skin==model::Skin::Fluid {
-            let pill=self.settings.island_shape==model::IslandShape::Pill;
+            let pill=self.pill();
             let (map,frame)=shape::EdgeMap::of(rect,if pill {model::Dock::Top}else{self.dock()});
             let mut rows=shape::sections(frame,flare,flare_h,radius);
             if pill {
@@ -4555,7 +4608,7 @@ impl App {
             }
             return painter.add(egui::Shape::mesh(mesh));
         }
-        if self.settings.island_shape==model::IslandShape::Pill {
+        if self.pill() {
             let radius=radius.min(rect.height().min(rect.width())*0.5);
             let fill = painter.rect_filled(rect,radius,self.glass_fill());
             if skin.is_glass() && rect.height()>=10.0 {
@@ -4596,7 +4649,7 @@ impl App {
     /// 拿起时沿岛体轮廓的一圈柔光：外圈宽而淡，内圈细而亮。
     fn paint_lift_halo(&self,painter:&egui::Painter,rect:Rect,flare:f32,flare_h:f32,radius:f32,amount:f32) {
         if rect.width()<10.0 || rect.height()<10.0 {return;}
-        let pill=self.settings.island_shape==model::IslandShape::Pill;
+        let pill=self.pill();
         let dock=self.dock();
         for (grow,width,alpha) in [(2.0f32,4.0f32,22.0f32),(0.5,1.2,90.0)] {
             let stroke=egui::Stroke::new(width,Color32::from_white_alpha((alpha*amount) as u8));
@@ -4752,7 +4805,7 @@ impl App {
         let dock=self.dock();
         let side=dock.is_side();
         let along=if side {Vec2::Y}else{Vec2::X};
-        let pill=self.settings.island_shape==model::IslandShape::Pill;
+        let pill=self.pill();
         let outline=|grow:f32| if pill {round_rect_points(body.expand(grow),radius+grow)}
             else if dock!=model::Dock::Top {shape::outline_docked(body.expand(grow),dock,flare,flare_h,radius+grow)}
             else {shape::outline(body.expand(grow),flare,flare_h,radius+grow)};
@@ -4839,6 +4892,8 @@ impl App {
     }
 
     fn start_position_drag(&mut self,start:Pos2,screen:Rect) {
+        // 任务栏里的位置由空位决定。
+        if self.settings.in_taskbar() {return;}
         let offset=self.settings.island_offset;
         let original_monitor=crate::display_layout::selected(&self.displays,self.island_display_id()).map(|d|d.id.clone());
         self.position_drag=Some(PositionDrag{original_display:self.island_display_id().to_owned(),original_monitor,start:start-screen.min,offset:offset as f32,original:(self.dock(),offset)});
@@ -4922,6 +4977,12 @@ impl App {
         self.page_height.target=self.expanded_height();
         if self.open {self.h.target=self.page_height.target;}
         self.page_height.step(dt);
+        self.taskbar_lift.target=if self.taskbar_raised() {1.0}else{0.0};
+        if self.open {
+            let rate=self.settings.expand_speed.motion_rate();
+            self.taskbar_lift.tune(OPEN_H.0*rate*rate,1.0);
+        } else {self.taskbar_lift.tune(CLOSE.0,1.0);}
+        if self.fullscreen_hidden {self.taskbar_lift.snap(0.0);} else {self.taskbar_lift.step(dt);}
         let (prev_w,prev_h)=(self.w.pos,self.h.pos);
         self.w.step(dt);
         self.h.step(dt);
