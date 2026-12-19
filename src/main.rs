@@ -797,15 +797,18 @@ impl eframe::App for Shell {
         let display=display.as_ref();
         #[cfg(windows)]
         {
-            let wanted=self.app.settings.in_taskbar();
+            // 拖动时提前读取空位，拖到任务栏上才能立即放进去。
+            let in_taskbar=self.app.settings.in_taskbar();
+            let wanted=in_taskbar || self.app.dragging_position();
             if wanted!=self.taskbar_watch.is_some() {
                 let ctx=ctx.clone();
                 self.taskbar_watch=wanted.then(||daozai::taskbar_lane::Watch::start(move||ctx.request_repaint_of(egui::ViewportId::ROOT)));
             }
             // 自动隐藏的任务栏没有固定空位，先按底部停靠处理。
             let slot=display.filter(|d|d.auto_bottom==0)
-                .and_then(|d|self.taskbar_watch.as_ref()?.slot(d,self.native.as_ref()?.handle(),self.hidden));
-            self.app.set_taskbar_slot(slot);
+                .and_then(|d|self.taskbar_watch.as_ref()?.slot(d,self.native.as_ref()?.handle(),self.app.settings.taskbar_spot,self.hidden));
+            self.app.set_taskbar_drop(slot);
+            self.app.set_taskbar_slot(slot.filter(|_|in_taskbar));
             self.app.update_taskbar_lane(display.map(|d|d.bounds),ctx.pixels_per_point());
         }
         #[cfg(windows)]

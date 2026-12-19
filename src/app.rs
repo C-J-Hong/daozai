@@ -56,6 +56,8 @@ pub const BAR_W: f32 = 163.0; // 收起药丸宽
 pub const BAR_H: f32 = 30.0; // 收起药丸高
 pub(crate) const HUD_W: f32 = 260.0;
 pub(crate) const LYRIC_BAR_W: f32 = 300.0;
+/// 任务栏空位不足时，歌词条最窄缩到这里，再窄就显示常驻内容。
+const LYRIC_BAR_MIN: f32 = 170.0;
 pub(crate) const HUD_TRACK_X: f32 = 48.0;
 pub(crate) const HUD_TRACK_W: f32 = 150.0;
 pub const BAR_W_MIN: f32 = 44.0; // 极简小条
@@ -868,6 +870,12 @@ struct PositionDrag {
     /// 本段拖动的起始偏移（未取整，换边后重置），单位与 `island_offset` 相同。
     offset: f32,
     original: (model::Dock, i32),
+    /// 起点是否在任务栏里，以及原来选的位置。
+    taskbar: (bool, model::TaskbarSpot),
+    /// 起点的屏幕物理坐标。
+    from: Option<(i32,i32)>,
+    /// 从任务栏拿起后要先移开一小段才算离开，原地按住不会跑出去。
+    moved: bool,
 }
 
 // ---------- 拖动位置动效 ----------
@@ -1005,6 +1013,8 @@ pub struct App {
     last_time_rect: Rect,
     pub(crate) reveal: f32,
     position_drag: Option<PositionDrag>,
+    /// 拿起前光标的屏幕物理坐标。
+    grab_cursor: Option<(i32,i32)>,
     /// 拖动中和松手落位期间的窗口位置（未取整），落定后回到 `settings.island_offset`。
     drag_glide: Option<anim::Spring>,
     /// 拿起程度 0..1（可略过冲）与速度拉伸量，只影响岛体外形，不影响展开进度。
@@ -1124,6 +1134,8 @@ pub struct App {
     pub displays:Vec<crate::display_layout::Display>,
     /// 任务栏里的空位；为 None 时按普通停靠显示。
     taskbar_slot:Option<crate::taskbar_lane::Slot>,
+    /// 拖动时可以放进去的任务栏空位。
+    taskbar_drop:Option<crate::taskbar_lane::Slot>,
     pub(crate) taskbar_lane:Option<crate::taskbar_lane::Lane>,
     /// 0 = 落在任务栏里，1 = 停在任务栏上沿（展开或横幅）。
     pub(crate) taskbar_lift:Spring,
@@ -1177,7 +1189,7 @@ pub struct App {
     pub(crate) last_drink: Option<(u32, usize)>,
     // 其它
     toast: Option<(String, f64)>,
-    toast_below: bool,
+    pub(crate) toast_below: bool,
     last_input: f64,
     system_idle: Option<f64>,
     last_cursor: Option<Pos2>,
@@ -1333,6 +1345,7 @@ impl App {
             hold_slot: 0.0,
             reveal: 0.0,
             position_drag: None,
+            grab_cursor: None,
             drag_glide: None,
             seam_guide:0.0, crossed_at:f64::NEG_INFINITY,
             drag_lift: anim::Spring::new(0.0, LIFT_K.0, LIFT_K.1),
@@ -1428,7 +1441,7 @@ impl App {
             mouse_passthrough_enabled: false,
             #[cfg(windows)]
             island_hotkey_error: false,
-            forced_open_until:0.0, settings_open:false, settings_window:std::sync::Arc::new(std::sync::Mutex::new(crate::settings_window::State::load())), displays:Vec::new(), taskbar_slot:None, taskbar_lane:None, taskbar_lift:Spring::new(0.0,CLOSE.0,1.0), browser_at_top:false, browser_minimal_active:false, follow:Default::default(), cursor_display:None, glass_tint:0.0, fluid:Default::default(), fluid_origin:Pos2::ZERO, fluid_art:None, fluid_title:String::new(), screen:None, horizontal_width:WIN_W, settings_focus_requested:false, settings_tab:0, settings_category:0, messenger_statuses:Default::default(), notification_apps:model::NotificationApps::load(), subpage:None, task_dialog:None,
+            forced_open_until:0.0, settings_open:false, settings_window:std::sync::Arc::new(std::sync::Mutex::new(crate::settings_window::State::load())), displays:Vec::new(), taskbar_slot:None, taskbar_drop:None, taskbar_lane:None, taskbar_lift:Spring::new(0.0,CLOSE.0,1.0), browser_at_top:false, browser_minimal_active:false, follow:Default::default(), cursor_display:None, glass_tint:0.0, fluid:Default::default(), fluid_origin:Pos2::ZERO, fluid_art:None, fluid_title:String::new(), screen:None, horizontal_width:WIN_W, settings_focus_requested:false, settings_tab:0, settings_category:0, messenger_statuses:Default::default(), notification_apps:model::NotificationApps::load(), subpage:None, task_dialog:None,
             listener_status: crate::tr!("尚未连接", "Not connected").into(),
             notification_bell_until: 0.0, notification_bell_at: -10.0, message_light: Default::default(), notice: None, hud_notice: None, hud_alpha: 0.0, notice_width:Spring::new(0.0,CLOSE.0,CLOSE.1), notice_details:false, pending_messengers:Vec::new(), messenger_scroll:0.0, alerts: Default::default(), history: Default::default(), pending: vec![],
             #[cfg(windows)]
@@ -2782,8 +2795,8 @@ impl App {
 
     fn island_lyrics_active(&self)->bool {
         if self.side() {return false;}
-        // 任务栏空位放不下歌词条时显示常驻内容。
-        if self.taskbar_lane.is_some_and(|lane|self.lyric_bar_width()>lane.width) {return false;}
+        // 任务栏空位放不下最窄的歌词条时显示常驻内容。
+        if self.lyric_base_width()<LYRIC_BAR_MIN {return false;}
         self.settings.island_lyrics && self.settings.visible_pages[0] && self.media.is_music() && self.media.playing
             && !self.browser_minimal_active && !self.follow.minimal()
     }
@@ -2824,6 +2837,7 @@ impl App {
         let lyrics=self.ly.lyrics.as_ref().filter(|lyrics|!limited && lyric_key_matches(&self.ly.key,&self.media)
             && lyrics.synced && lyrics.lines.iter().any(|line|!line.text.trim().is_empty()));
         let title=lyrics.is_none();
+        let wrap=self.lyric_base_width()-80.0;
         let text=if let Some((_,line))=current {line}
             else if let Some(lyrics)=lyrics {
                 if lyrics.index_at(self.lyric_position()).is_none() {crate::tr!("前奏", "Intro")}
@@ -2833,8 +2847,8 @@ impl App {
         let layout=|text:String| {
             // 维语等从右往左的歌词：先按阅读顺序分行再逐行转换，否则折行后第一行会是句子的结尾（#200）。
             let font=theme::font(11.0,W::Semibold);
-            let text=crate::rtl_text::display_wrapped(&text,LYRIC_BAR_W-80.0,|s|ctx.fonts(|fonts|fonts.layout_no_wrap(s.to_owned(),font.clone(),ink).size().x)).into_owned();
-            let mut job=egui::text::LayoutJob::simple(text,font,ink,LYRIC_BAR_W-80.0);
+            let text=crate::rtl_text::display_wrapped(&text,wrap,|s|ctx.fonts(|fonts|fonts.layout_no_wrap(s.to_owned(),font.clone(),ink).size().x)).into_owned();
+            let mut job=egui::text::LayoutJob::simple(text,font,ink,wrap);
             job.halign=egui::Align::Center;
             job.wrap.break_anywhere=true;
             if title {job.wrap.max_rows=1;}
@@ -2843,7 +2857,7 @@ impl App {
         #[cfg(feature="sdk-js")]
         if let Some((index,_))=current.filter(|_|text.len()<=crate::lyrics_style::STYLED_TEXT_LIMIT && self.settings.island_lyric_style && self.plugins.lyrics_surface(true).is_some()) {
             let font=theme::font(11.0,W::Semibold);
-            let max=LYRIC_BAR_W-80.0;
+            let max=wrap;
             let (mut job,mut map)=crate::lyrics_style::job(text,font.clone(),ink,max,|s|
                 ctx.fonts(|fonts|fonts.layout_no_wrap(s.to_owned(),font.clone(),ink).size().x));
             job.halign=egui::Align::Center;
@@ -2949,7 +2963,12 @@ impl App {
         }
         0.0
     }
-    fn lyric_bar_width(&self)->f32 {LYRIC_BAR_W+if self.pet_enabled(){48.0}else{0.0}+self.music_bar_extra_width()+self.lyric_focus_space()}
+    fn lyric_extra_width(&self)->f32 {(if self.pet_enabled(){48.0}else{0.0})+self.music_bar_extra_width()+self.lyric_focus_space()}
+    /// 封面、歌词和声波占的宽度。任务栏空位不够时跟着收窄，长句按播放进度分段显示。
+    fn lyric_base_width(&self)->f32 {
+        self.taskbar_lane.map_or(LYRIC_BAR_W,|lane|(lane.width-self.unread_stack_len(true)-self.lyric_extra_width()).min(LYRIC_BAR_W))
+    }
+    fn lyric_bar_width(&self)->f32 {self.lyric_base_width()+self.lyric_extra_width()}
     fn notice_size(&self,a:&Alert)->(f32,f32) {
         if matches!(a.source, crate::extras::AlertSource::MailCode(..)) { return (270.0,60.0); }
         let (width,height)=if a.meeting.is_some(){(360.0,136.0)}else if a.source==crate::extras::AlertSource::Internal && a.title=="蓝牙设备"{(HUD_W,48.0)}else if a.is_hud(){(HUD_W,38.0)}else{(334.0,44.0)};
@@ -3020,6 +3039,8 @@ impl App {
     pub fn pill(&self)->bool {self.taskbar_lane.is_some() || self.settings.island_shape==model::IslandShape::Pill}
 
     pub fn set_taskbar_slot(&mut self,slot:Option<crate::taskbar_lane::Slot>) {self.taskbar_slot=slot;}
+
+    pub fn set_taskbar_drop(&mut self,slot:Option<crate::taskbar_lane::Slot>) {self.taskbar_drop=slot;}
 
     pub fn taskbar_slot(&self)->Option<crate::taskbar_lane::Slot> {self.taskbar_slot}
 
@@ -3305,7 +3326,11 @@ impl App {
                         ctx.request_repaint();
                     }
                 }
-                layout.append_pinned(&widths, self.resident_limit());
+                // 任务栏里先压缩插件的可伸缩部分，仍放不下时再从末尾收起，不把组件挤没。
+                let limit = if self.taskbar_lane.is_some() {
+                    self.resident_limit().max(layout.width + widths.iter().map(|width| width.min(58.0) + 12.0).sum::<f32>())
+                } else { self.resident_limit() };
+                layout.append_pinned(&widths, limit);
             }
             self.pinned_displays = displays;
             self.visible_plugin_pins.clear();
@@ -3321,6 +3346,7 @@ impl App {
             }).collect();
             layout.reorder(&order);
         }
+        if self.taskbar_lane.is_some() {layout.fit(self.resident_limit(),0.85,&[bar::BELL,bar::PET]);}
         if self.pet_enabled() {
             if let Some(a)=self.notice.as_ref().filter(|_|!self.compact_notices()&&!self.open){layout.x[bar::PET]=Some(22.0-(self.notice_size(a).0+self.pet_space())/2.0);}
             else if self.island_lyrics_active() {layout.x[bar::PET]=Some(60.0-self.lyric_bar_width()/2.0);}
@@ -3942,8 +3968,18 @@ impl App {
             let toast_origin=if side {
                 let center=if dock==model::Dock::Left {panel.center().x.max(win.left()+90.0)} else {panel.center().x.min(win.right()-90.0)};
                 Pos2::new(center-PW/2.0,panel.top())
+            } else if let Some(lane)=self.taskbar_lane {
+                // 胶囊在任务栏里，提示放到任务栏上方，靠屏幕边时向内挪。
+                let bounds=self.screen.map_or(win,|screen|screen.intersect(win));
+                let (low,high)=(bounds.left()+176.0,bounds.right()-176.0);
+                let center=if low<=high {panel.center().x.clamp(low,high)}else{bounds.center().x};
+                Pos2::new(center-PW/2.0,panel.top().min(win.bottom()-lane.height))
             } else {origin};
-            self.toast_layer(&Card::new(ui,toast_origin,win),if bottom {-36.0}else{h+8.0})
+            let from=crate::skin_paint::shape_count(&ctx,layer);
+            let toast=self.toast_layer(&Card::new(ui,toast_origin,win),if bottom {-36.0}else{h+8.0});
+            // 提示有自己的底色，不跟着任务栏取色。
+            if embed>0.5 {keep_colors.push((from,crate::skin_paint::shape_count(&ctx,layer)));}
+            toast
         }else{None};
         if reveal > 0.9 && self.page == TODO_PAGE && self.page_e() > 0.25 {
             if let Some(rect) = self.todo_input_rect {
@@ -4295,13 +4331,21 @@ impl App {
         for u in &self.pending_messengers {if !sources.contains(&u.source){sources.push(u.source);}}
         sources
     }
-    /// 收起时叠放区沿胶囊方向的长度。
-    fn unread_stack_len(&self,horizontal:bool)->f32 {
+    fn unread_icon_count(&self)->usize {
         let icons=self.unread_sources().len()+self.health_badges().len();
         #[cfg(windows)]
         let icons=icons+self.plugin_notice_ui.collapsed_count();
-        let icons=icons as f32;
-        if icons==0.0 {0.0}else{32.0+unread_step(horizontal)*(icons-1.0)}
+        icons
+    }
+    /// 任务栏空位里多个图标会挤掉常驻内容，占到四分之一以上就合成一个图标加数字。
+    fn unread_merged(&self)->bool {
+        let icons=self.unread_icon_count();
+        icons>1 && self.taskbar_lane.is_some_and(|lane|32.0+unread_step(true)*(icons as f32-1.0)>lane.width*0.25)
+    }
+    /// 收起时叠放区沿胶囊方向的长度。
+    fn unread_stack_len(&self,horizontal:bool)->f32 {
+        let icons=self.unread_icon_count() as f32;
+        if icons==0.0 {0.0}else if horizontal && self.unread_merged() {32.0}else{32.0+unread_step(horizontal)*(icons-1.0)}
     }
 
     pub(crate) fn resident_limit(&self)->f32 {
@@ -4459,6 +4503,17 @@ impl App {
     fn draw_unread_stack(&mut self,c:&Card,horizontal:bool,cmds:&mut Vec<Cmd>){
         let sources=self.unread_sources();
         let health=self.health_badges();
+        if horizontal && self.unread_merged() {
+            if let Some(source)=sources.first() {crate::extras::messenger_icon(&c.scaled(16.0,14.0,source.adapter().collapsed_icon_scale),16.0,14.0,*source);}
+            else if let Some(kind)=health.first() {kind.icon(c,16.0,14.0,0.7);}
+            else {paint::bell(c,16.0,14.0,theme::WHITE,0.0);}
+            let total=self.unread_count();
+            let text=if total>9 {"9+".to_owned()}else{total.to_string()};
+            c.circle(25.0,8.0,6.0,Color32::from_rgb(255,59,48));
+            c.centered_text(25.0,8.0,&text,8.0,W::Bold,Color32::WHITE,H::Center);
+            if c.hit(0.0,0.0,32.0,BAR_H,"unread-merged").on_hover_text(crate::tr!("{total} 条未读 · 展开查看", "Unread: {total} · Expand to view";)).clicked() {self.reveal_unread();}
+            return;
+        }
         let count=self.pending_messengers.len();
         let icons=sources.len()+health.len();
         #[cfg(windows)]
@@ -4695,6 +4750,7 @@ impl App {
     fn update_position_drag(&mut self,ctx:&egui::Context,env:&Env,dt:f32) {
         let limit=model::ISLAND_OFFSET_MAX as f32;
         let mut seam_strength=0.0;
+        if self.position_drag.is_none() {self.grab_cursor=env.desktop_cursor;}
         if let Some(mut drag)=self.position_drag.take() {
             let current_id=self.island_display_id().to_owned();
             let monitor=if current_id==drag.original_display {drag.original_monitor.as_ref()}else{Some(&current_id)};
@@ -4702,6 +4758,7 @@ impl App {
             if disconnected || env.fullscreen_hidden || env.cancel_position_drag || ctx.input(|i|i.key_pressed(egui::Key::Escape)) {
                 self.set_island_display(drag.original_display);
                 (self.settings.dock,self.settings.island_offset)=drag.original;
+                (self.settings.taskbar,self.settings.taskbar_spot)=drag.taskbar;
                 self.drag_glide=None;
                 self.drag_stretch.target=0.0;
                 self.hover_lock=true;
@@ -4737,7 +4794,9 @@ impl App {
                 }
             }
             if let Some(id)=crossed_to {self.set_island_display(id);}
-            if let Some((cursor,size))=geometry {
+            let was_docked=self.settings.in_taskbar();
+            let docked=self.drag_into_taskbar(&mut drag,env.desktop_cursor);
+            if let Some((cursor,size))=geometry.filter(|_|!docked) {
                 let edges=[(model::Dock::Top,cursor.y.max(0.0)),(model::Dock::Left,cursor.x.max(0.0)),(model::Dock::Right,(size.x-cursor.x).max(0.0)),(model::Dock::Bottom,(size.y-bottom_inset-cursor.y).max(0.0))];
                 let &(nearest,distance)=edges.iter().min_by(|a,b|a.1.total_cmp(&b.1)).unwrap();
                 let current=edges.iter().find(|(dock,_)|*dock==self.dock()).unwrap().1;
@@ -4749,7 +4808,7 @@ impl App {
                     if far+size.x*0.07<current {target=Some(opposite);}
                 }
                 if crossed {target=Some(seam.filter(|(depth,_)|depth.abs()<=64.0).map_or(nearest,|(_,dock)|dock));}
-                let switch=target.is_some();
+                let switch=target.is_some() || was_docked;
                 if let Some(dock)=target {self.settings.dock=dock;}
                 if let Some((depth,_))=seam.filter(|(_,dock)|*dock==self.dock()) {
                     seam_strength=(1.0-smoothstep(16.0,72.0,depth))*smoothstep(-16.0,0.0,depth);
@@ -4760,7 +4819,7 @@ impl App {
                 let raw=if travel<=0.0 {0.0}else if switch {(position-length/2.0)/travel*limit}
                     else {drag.offset+(position-start)/travel*limit};
                 let raw=raw.clamp(-limit,limit);
-                let original=Some(drag.original.1 as f32).filter(|_|self.dock()==drag.original.0 && self.island_display_id()==drag.original_display);
+                let original=Some(drag.original.1 as f32).filter(|_|!drag.taskbar.0 && self.dock()==drag.original.0 && self.island_display_id()==drag.original_display);
                 // 起点吸附最多 12 个逻辑点，避免宽屏上短拖被吞掉。靠近中线的起点也不能一按就跳到居中。
                 let start_range=DRAG_MAGNET.min(12.0*limit/travel.max(1.0));
                 let center_range=if self.center_locked {CENTER_RELEASE}else{DRAG_MAGNET};
@@ -4797,7 +4856,8 @@ impl App {
                     glide.tune(GLIDE_SETTLE.0,GLIDE_SETTLE.1);
                     glide.target=self.settings.island_offset as f32;
                 }
-                if self.island_display_id()!=drag.original_display || (self.dock(),self.settings.island_offset)!=drag.original {self.settings.save();}
+                if self.island_display_id()!=drag.original_display || (self.dock(),self.settings.island_offset)!=drag.original
+                    || (self.settings.taskbar,self.settings.taskbar_spot)!=drag.taskbar {self.settings.save();}
             }else{
                 self.position_drag=Some(drag);
             }
@@ -4918,12 +4978,42 @@ impl App {
         if self.side() {(across,along)}else{(along,across)}
     }
 
+    /// 拖动中的光标进入任务栏就放进空位，离开就取出来。返回这一帧是否在任务栏里。
+    fn drag_into_taskbar(&mut self,drag:&mut PositionDrag,cursor:Option<(i32,i32)>)->bool {
+        let was=self.settings.in_taskbar();
+        let Some(point)=cursor else {return was;};
+        let from=*drag.from.get_or_insert(point);
+        let scale=crate::display_layout::selected(&self.displays,self.island_display_id()).map_or(1.0,|d|d.scale(1.0));
+        drag.moved|=((point.0-from.0) as f32).hypot((point.1-from.1) as f32)>24.0*scale;
+        if was && !drag.moved {return true;}
+        let inside=self.taskbar_drop.filter(|slot|{
+            // 离开时多留半个任务栏的缓冲，停在上沿不会来回跳。
+            let top=slot.bar.top-if was {slot.height()/2}else{0};
+            (slot.bar.left..slot.bar.right).contains(&point.0) && (top..=slot.bar.bottom).contains(&point.1)
+        });
+        let Some(slot)=inside else {self.settings.taskbar=false;return false;};
+        // 放回自动选中的空位时保持自动。
+        if self.settings.taskbar_spot!=model::TaskbarSpot::Auto || !(slot.left..=slot.right).contains(&point.0) {
+            self.settings.taskbar_spot=if point.0<slot.split {model::TaskbarSpot::Left}else{model::TaskbarSpot::Tray};
+        }
+        self.settings.dock=model::Dock::Bottom;
+        self.settings.taskbar=true;
+        self.settings.island_offset=0;
+        self.drag_glide=None;
+        self.center_locked=false;
+        if !was {
+            let (bw,bh)=self.base_size();
+            self.w.snap(bw);self.h.snap(bh);
+            self.drag_stretch.snap(0.0);
+        }
+        true
+    }
+
     fn start_position_drag(&mut self,start:Pos2,screen:Rect) {
-        // 任务栏里的位置由空位决定。
-        if self.settings.in_taskbar() {return;}
         let offset=self.settings.island_offset;
         let original_monitor=crate::display_layout::selected(&self.displays,self.island_display_id()).map(|d|d.id.clone());
-        self.position_drag=Some(PositionDrag{original_display:self.island_display_id().to_owned(),original_monitor,start:start-screen.min,offset:offset as f32,original:(self.dock(),offset)});
+        self.position_drag=Some(PositionDrag{original_display:self.island_display_id().to_owned(),original_monitor,start:start-screen.min,offset:offset as f32,original:(self.dock(),offset),
+            taskbar:(self.settings.taskbar,self.settings.taskbar_spot),from:self.grab_cursor,moved:!self.settings.in_taskbar()});
         let mut glide=anim::Spring::new(offset as f32,GLIDE_FOLLOW.0,GLIDE_FOLLOW.1);
         if let Some(g)=self.drag_glide {glide.pos=g.pos;glide.vel=g.vel;}
         self.drag_glide=Some(glide);
@@ -5074,7 +5164,7 @@ impl App {
             let shown=c.ui.ctx().animate_value_with_time(id,index as f32,0.18);
             let fade=1.0-(index as f32-shown).abs().min(1.0);
             let music_bar_extra = self.music_bar_extra_width();
-            let position=c.pos(left+content_width-music_bar_extra-LYRIC_BAR_W/2.0,center_y-galley.size().y/2.0+(1.0-fade)*3.0);
+            let position=c.pos(left+content_width-music_bar_extra-self.lyric_base_width()/2.0,center_y-galley.size().y/2.0+(1.0-fade)*3.0);
             let ink=if lyric.is_some(){theme::WHITE}else{theme::GRAY};
             #[cfg(feature="sdk-js")]
             let styled=if let Some((i,lyrics,surface))=lyric.zip(self.ly.lyrics.as_ref()).zip(self.plugins.lyrics_surface(true))
@@ -5380,7 +5470,7 @@ impl App {
             }
         }
         if self.pomo.running && compact_alpha>0.004 {
-            crate::focus_bar::draw(&base.faded(compact_alpha),local_cx+layout.x[bar::FOCUS].unwrap(),15.0,self.t,&self.pomo,self.phase_secs(self.pomo.phase),false);
+            if let Some(x)=layout.x[bar::FOCUS] {crate::focus_bar::draw(&base.faded(compact_alpha),local_cx+x,15.0,self.t,&self.pomo,self.phase_secs(self.pomo.phase),false);}
         }
     }
 
