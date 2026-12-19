@@ -3918,7 +3918,7 @@ impl App {
                                     ];
                                     settings_segmented(ui, &mut self.settings.expand_speed, &speeds, 64.0);
                                 });
-                                settings_hint(ui, crate::tr!("调整悬停等待和展开动画，自动避让时也生效。", "Adjust the hover delay and expansion animation, including during auto-avoid."));
+                                settings_hint(ui, crate::tr!("快速档无需悬停等待，收成细线时也生效。", "Fast opens without a hover delay, even when collapsed to a strip."));
                             });
                         });
                         self.avoidance.settings(ui,&mut self.settings);
