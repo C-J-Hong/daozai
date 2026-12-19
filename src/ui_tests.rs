@@ -14800,7 +14800,8 @@ fn message_light_plays_once_then_returns_to_idle(){
             assert!(h.region.bottom()>=44.0+crate::message_light::REACH-1.0 || h.region.bottom()>=h.app.h.pos+crate::message_light::REACH,"窗口区域要容纳柔光：{:?}",h.region);
         }
     }
-    assert!(lit>30 && covered,"亮光帧数 {lit}");
+    // 关闭系统动画时只淡入淡出，60 帧/秒下恰有 30 帧达到亮度门槛。
+    assert!(lit>=30 && covered,"亮光帧数 {lit}");
     for _ in 0..60{h.frame(vec![]);assert_eq!(light_vertices(&h),0);}
     assert!(!h.app.message_light.active(h.t) && !h.interactive_transition,"亮光结束后恢复闲置");
     // 横幅收起，未读留在岛上，也不再亮。

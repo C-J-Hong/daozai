@@ -1248,6 +1248,8 @@ function action(input) {
                 }
                 Err(error) => return Err(error),
             };
+            // Windows 会继承监听端的非阻塞模式，读请求时要等客户端发完数据。
+            stream.set_nonblocking(false)?;
             stream.set_read_timeout(Some(Duration::from_secs(2)))?;
             let mut reader = BufReader::new(&mut stream);
             let mut line = String::new();
