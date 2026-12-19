@@ -7073,6 +7073,21 @@ fn old_and_new_qqmusic_seek_and_hold_the_target_after_release(){
 }
 
 #[test]
+fn volume_hud_matches_external_change_without_tweening(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.frame(vec![]);
+    h.app.alert("系统音量","音量 32%",5,false);
+    for _ in 0..60 {h.frame(vec![]);}
+    h.click_notice_badge();
+    for (v,muted,target) in [(82,false,0.82),(82,true,0.0),(27,false,0.27)] {
+        h.app.volume_ui=Some((v,muted));
+        h.frame(vec![]);
+        assert_eq!(h.app.volume_a,target,"外部调节后，进度条应与本帧的音量数字同步");
+    }
+}
+
+#[test]
 fn volume_hud_does_not_write_on_external_changes_or_secondary_drag(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     let mut h=H::new();

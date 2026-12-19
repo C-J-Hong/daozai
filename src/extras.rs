@@ -1014,7 +1014,9 @@ impl App {
         let (v, muted) = self.volume_ui.unwrap_or((v, muted));
         let pressed = track.dragged() || track.is_pointer_button_down_on() || icon.is_pointer_button_down_on();
         let target = if muted { 0.0 } else { v as f32 / 100.0 };
-        self.volume_a = crate::anim::approach(self.volume_a, target, if pressed { 34.0 } else { 13.0 }, self.dt);
+        self.volume_a = if pressed || self.t < self.volume_quiet_until {
+            crate::anim::approach(self.volume_a, target, if pressed { 34.0 } else { 13.0 }, self.dt)
+        } else { target };
         let h = if pressed { 7.0 } else { 5.0 };
         let y = 19.0 - h / 2.0;
         nc.fill(HUD_TRACK_X, y, HUD_TRACK_W, h, h / 2.0, Color32::from_white_alpha(if pressed { 46 } else { 34 }));
