@@ -688,7 +688,7 @@ unsafe fn avoidance_for_window(foreground:HWND,island:RECT,pid:u32,settings:&cra
     // 只在已登记的 Max 进程仍有窗口实际遮岛时延续避让。
     if !settings.avoid_apps.is_empty() && path.as_deref().is_some_and(|p| {
         std::path::Path::new(p).file_name().is_some_and(|name|name.eq_ignore_ascii_case("3dsmax.exe"))
-            && crate::avoidance::contains_app(&settings.avoid_apps,p)
+            && crate::avoidance::matches_rule(&settings.avoid_apps,p)
     }) && process_covers_island(pid,island,settings.dock) {return Some(true);}
 
     // 浮窗暂时读不到矩形时，仍可沿所有者链找到盖住岛体的窗口。
@@ -1488,7 +1488,7 @@ mod tests {
 }
 
 fn avoidance_matches(path:&str,settings:&crate::model::Settings)->bool {
-    settings.browser_minimal && (crate::avoidance::contains_app(&settings.avoid_apps,path)
+    settings.browser_minimal && (crate::avoidance::matches_rule(&settings.avoid_apps,path)
         || settings.avoid_browsers && std::path::Path::new(path).file_name().and_then(|name|name.to_str()).is_some_and(is_browser_process))
 }
 
