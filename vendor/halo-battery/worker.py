@@ -392,11 +392,12 @@ def main():
         hid = sys.modules["hid"] = ModuleType("hid")
         from providers import hidlist
         from provider_registry import PROVIDERS
-        from sony_serial import SonySerialProvider
+        from sony_serial import AtkN9SerialProvider, SonySerialProvider
         from dji_winusb import DjiWinUsbProvider
+        from misiom import ScorpioProvider
 
         transport = TransportRuntime()
-        direct = (SonySerialProvider, DjiWinUsbProvider)
+        direct = (SonySerialProvider, DjiWinUsbProvider, AtkN9SerialProvider, ScorpioProvider)
         gate = Gateway(transport, WindowsHid(hidlist.interface_paths), (p.target for p in direct))
         gate.install(hid)
         hidlist.interface_paths = gate.paths
