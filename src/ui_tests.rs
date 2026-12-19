@@ -6299,6 +6299,42 @@ fn timer_counts_elapsed_time_after_sleep() {
 
 #[test]
 #[cfg(windows)]
+fn shelf_tools_drag_only_checked_items_in_shelf_order() {
+    let _guard=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    let dir=crate::model::config_dir();
+    for subdir in ["一","二","三"] {
+        std::fs::create_dir_all(dir.join(subdir)).unwrap();
+        let file=dir.join(subdir).join("素材.txt");
+        std::fs::write(&file,subdir).unwrap();
+        h.app.shelf.add(&file).unwrap();
+    }
+    let original=h.app.shelf.items.clone();
+    h.app.show_page(crate::app::SHELF_PAGE);
+    h.hover(H::local(210.,70.),1.);
+    h.click_text(crate::tr!("文件处理","Tools"));
+    h.frame(vec![]);
+    h.click(H::local(210.,54.));
+    let drag=|h:&mut H,x| {
+        h.cmds.clear();
+        let p=H::local(x,54.);
+        let button=|pressed|egui::Event::PointerButton{pos:p,button:egui::PointerButton::Primary,pressed,modifiers:Default::default()};
+        h.frame(vec![egui::Event::PointerMoved(p),button(true)]);
+        h.frame(vec![egui::Event::PointerMoved(p+egui::vec2(12.,10.))]);
+        let dragged=h.cmds.iter().filter_map(|c|match c {crate::app::Cmd::DragFiles(files)=>Some(files.clone()),_=>None}).collect::<Vec<_>>();
+        h.frame(vec![button(false)]);
+        dragged
+    };
+    assert!(drag(&mut h,210.).is_empty(),"未勾选的项目不能带走其他文件");
+    assert_eq!(drag(&mut h,278.),vec![vec![original[0].clone(),original[2].clone()]]);
+    std::fs::remove_file(&original[0]).unwrap();
+    assert!(drag(&mut h,278.).is_empty(),"不静默漏掉已移动的文件");
+    assert_eq!(h.app.shelf.items,original);
+    assert_eq!(h.app.shelf_tools.selection.as_ref().unwrap().len(),2);
+}
+
+#[test]
+#[cfg(windows)]
 fn shelf_tools_only_packages_selected_files_and_keeps_duplicate_names() {
     let _guard=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     let mut h=H::new();
@@ -14357,6 +14393,48 @@ fn performance_gallery() {
 /// 设置页的 AI 额度账号默认收起成一行；需要检查明细的测试先把所有账号展开。
 pub(crate) fn open_quota_details(h:&H){
     for account in &h.app.quota.config.accounts {h.ctx.data_mut(|d|d.insert_temp(egui::Id::new(("quota-account-open",account.id.clone())),true));}
+}
+
+#[test]
+fn performance_custom_rings_follow_the_selected_metrics_in_both_docks() {
+    use crate::performance::{BarStyle, Metric};
+    let _guard=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    let dir=crate::model::config_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    let path=dir.join("settings.txt");
+    std::fs::write(&path,"performance_rings=65533\n").unwrap();
+    h.app.settings=crate::model::Settings::load();
+    h.app.settings.performance_bar=BarStyle::Custom;
+    h.app.settings.performance_metric_order=vec![Metric::Ram,Metric::Gpu,Metric::Cpu];
+    h.app.performance.latest.cpu=Some(100.);
+    h.app.performance.latest.gpu=Some(22.);
+    h.app.performance.latest.memory=Some((33,100));
+    for mask in [7,7 | Metric::Upload.bit()] {
+        h.app.settings.performance_metrics=mask;
+        h.app.settings.save();
+        h.app.settings=crate::model::Settings::load();
+        let height=BarStyle::Custom.side_height(mask,&h.app.settings.performance_metric_order);
+        for side in [false,true] {
+            let out=h.ctx.run(egui::RawInput::default(),|ctx|{
+                egui::CentralPanel::default().show(ctx,|ui|{
+                    let origin=egui::pos2(30.,20.);
+                    let clip=Rect::from_min_size(origin,if side{egui::vec2(36.,height)}else{egui::vec2(180.,30.)});
+                    let c=crate::paint::Card::new(ui,origin,clip);
+                    if side{h.app.side_performance(&c,18.,height/2.,height);}
+                    else{h.app.paint_performance_bar(&c,90.);}
+                });
+            });
+            let labels=out.shapes.iter().filter_map(|s|match &s.shape{
+                egui::Shape::Text(t)=>Some(t.galley.text()),_=>None
+            }).collect::<Vec<_>>();
+            for label in ["M","33%","GPU","22%","C","100%"] {
+                assert!(labels.contains(&label),"{label} {side} {labels:?}");
+            }
+            assert!(!labels.contains(&"G"));
+        }
+    }
+    assert!(std::fs::read_to_string(path).unwrap().lines().any(|line|line=="performance_rings=5"));
 }
 
 #[test]

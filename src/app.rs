@@ -263,7 +263,7 @@ pub enum Cmd {
     #[cfg(windows)]
     SetIslandHotkey { enabled: bool, key: String },
     AddFiles,
-    DragFile(PathBuf),
+    DragFiles(Vec<PathBuf>),
     DragText(String),
     QuotaRefresh,
     QuotaConnected,

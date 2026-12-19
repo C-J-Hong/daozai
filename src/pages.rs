@@ -928,7 +928,14 @@ impl App {
             let p = &p.clone();
             let r = row.hit_drag(x - 31.0, 30.0, 62.0, 78.0, ("shelf", p));
             let show_hint=self.shelf_menu_rect.is_none() && !r.context_menu_opened() && !r.secondary_clicked();
-            if show_hint {r.clone().on_hover_text(p.display().to_string());}
+            if show_hint {
+                let hint=p.display().to_string();
+                #[cfg(windows)]
+                let hint=if let Some(selected)=self.shelf_tools.selection.as_ref().filter(|s|s.contains(p)) {
+                    crate::tr!("{}\n拖动可一起复制所选的 {} 项", "{}\nDrag to copy all {} selected items";hint,selected.len())
+                }else{hint};
+                r.clone().on_hover_text(hint);
+            }
             let (h, pr) = row.hover_t(&r);
             let cc = row.faded(a).scaled(x, 66.0, 1.0 - 0.04 * pr);
             if let Some(t) = age {
@@ -950,6 +957,14 @@ impl App {
             if let Some(selected) = &mut self.shelf_tools.selection {
                 if r.clicked() && !selected.remove(p) {selected.insert(p.clone());}
                 if selected.contains(p) {
+                    if r.drag_started() {
+                        let paths:Vec<_>=self.shelf.items.iter().filter(|path|selected.contains(*path)).cloned().collect();
+                        if paths.len()!=selected.len() || paths.iter().any(|path|!path.exists()) {
+                            self.say(crate::tr!("部分文件已移动或删除，请重新选择", "Some files were moved or deleted. Select again."));
+                        } else {
+                            cmds.push(Cmd::DragFiles(paths));
+                        }
+                    }
                     cc.stroke(x-31.0,30.0,62.0,77.0,10.0,1.0,theme::BLUE);
                     cc.circle(x+22.0,39.0,7.0,theme::BLUE);
                     paint::check(&cc,x+22.0,39.0,7.0,1.0,1.3,Color32::WHITE);
@@ -958,7 +973,7 @@ impl App {
                 }
                 continue;
             }
-            if r.drag_started() && p.exists() {cmds.push(Cmd::DragFile(p.clone()));}
+            if r.drag_started() && p.exists() {cmds.push(Cmd::DragFiles(vec![p.clone()]));}
             let remove=row.hit(x+15.0,30.0,17.0,18.0,("shelf-remove",p));
             let remove_card=row.faded(a);
             remove_card.circle(x+23.5,39.0,7.5,Color32::from_rgb(55,40,46));
