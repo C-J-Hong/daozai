@@ -808,7 +808,10 @@ impl eframe::App for Shell {
             let slot=display.filter(|d|d.auto_bottom==0)
                 .and_then(|d|self.taskbar_watch.as_ref()?.slot(d,self.native.as_ref()?.handle(),self.app.settings.taskbar_spot,self.hidden));
             self.app.set_taskbar_drop(slot);
-            self.app.set_taskbar_slot(slot.filter(|_|in_taskbar));
+            // 任务栏停在高层时挂不上去，岛体会被它挡住：先按普通底部停靠显示，挂上后再放进去。
+            let slot=slot.filter(|_|in_taskbar);
+            let attached=self.native.as_mut().is_some_and(|native|native.follow_taskbar(slot.map(|slot|slot.window)));
+            self.app.set_taskbar_slot(slot.filter(|_|attached));
             self.app.update_taskbar_lane(display.map(|d|d.bounds),ctx.pixels_per_point());
         }
         #[cfg(windows)]
@@ -1281,7 +1284,6 @@ impl eframe::App for Shell {
             window_timings=Some((timings,hover_start-repaint_start,now-hover_start));
             _frame.root_window_offset=native.paint_offset();
             native.set_page_scroll_area(out.page_scroll_area.filter(|_| interactive && out.expanded),ppp);
-            native.follow_taskbar(self.app.taskbar_slot().map(|slot|slot.window));
             if let Some(slot)=self.app.taskbar_slot().filter(|_|!hidden_now) {native.keep_above_taskbar(slot.window);}
             if !hidden_now && self.app.settings.dock==daozai::model::Dock::Top {
                 if refresh || foreground_changed {native.yield_to_meeting_bar();}
