@@ -3744,15 +3744,17 @@ impl App {
                                 let mut requested = enabled;
                                 settings_search_focus::row(ui, Target::OpenIsland, |ui| {
                                     setting_row(ui, if self.settings.island_hotkey_minimal {crate::tr!("临时细线", "Toggle strip")} else {crate::tr!("呼出岛仔", "Open Daozai")},
-                                        crate::tr!("按一次切换，再按一次恢复。", "Press once to toggle and again to restore."),
+                                        crate::tr!("可切换展开收起或临时细线。", "Choose open / close or a temporary strip."),
                                         &mut requested);
-                                    settings_control_row_right(ui, crate::tr!("快捷键作用", "Shortcut action"), |ui| {
-                                        settings_segmented(ui, &mut self.settings.island_hotkey_minimal, &[
-                                            (false, crate::tr!("展开收起", "Open / close")),
-                                            (true, crate::tr!("临时细线", "Toggle strip")),
-                                        ], 99.0);
-                                    });
-                                    if self.settings.island_hotkey_minimal {
+                                    if enabled {
+                                        settings_control_row_right(ui, crate::tr!("快捷键作用", "Shortcut action"), |ui| {
+                                            settings_segmented(ui, &mut self.settings.island_hotkey_minimal, &[
+                                                (false, crate::tr!("展开收起", "Open / close")),
+                                                (true, crate::tr!("临时细线", "Toggle strip")),
+                                            ], 99.0);
+                                        });
+                                    }
+                                    if enabled && self.settings.island_hotkey_minimal {
                                         settings_hint(ui,crate::tr!("保留原来的外观和避让设置。停靠在任务栏时仍切换展开收起。", "Keeps your appearance and auto-avoid settings. In the taskbar, the shortcut opens or closes the panel."));
                                     }
                                 });

@@ -689,7 +689,7 @@ fn settings_search_selected_rows_have_native_vertical_padding() {
             let (plate, clip) = ui.sidebar_highlight(selected).expect("搜索选中底板");
             assert!(clip.contains_rect(plate), "{name} {kind} 选中圆角须完整");
             let icons = ui.search_icons();
-            assert_eq!(icons.len(), 4);
+            assert_eq!(icons.len(), 5);
             let icon = icons[index];
             let content_top = icon.top();
             assert_eq!(content_top, [51.0, 86.0][index]);
@@ -1565,8 +1565,9 @@ fn settings_search_matches_visual_geometry_and_supports_native_editing() {
         assert_eq!(field(&ui), initial);
 
         let icons = ui.search_icons();
-        assert_eq!(icons.len(), 4);
-        let tops = [51.0, 86.0, 138.0, 190.0];
+        let tops = [51.0, 86.0, 138.0, 190.0, 242.0];
+        assert_eq!(icons.len(), tops.len());
+        assert!(ui.text("浏览器媒体", true).is_some());
         for (icon, top) in icons.iter().zip(tops) {
             assert_eq!(rect_json(*icon), [19.5, top, 23.0, 23.0]);
         }
