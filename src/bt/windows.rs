@@ -35,12 +35,9 @@ fn property(set:HDEVINFO,data:&SP_DEVINFO_DATA,key:&DEVPROPKEY)->Option<(DEVPROP
 fn is_classic_phone_cod(cod: u32) -> bool {
     (cod >> 8) & 0x1f == 2
 }
-fn pnp_is_phone(nodes: &[PnpNode], address: Option<&str>, container: Option<&str>) -> bool {
-    nodes.iter().any(|n| {
-        n.phone
-            && (address.is_some_and(|a| n.address == a)
-                || container.is_some_and(|c| n.container.as_deref() == Some(c)))
-    })
+fn pnp_is_phone(nodes: &[PnpNode], address: Option<&str>, container: Option<&str>, kind: DeviceKind) -> bool {
+    nodes.iter().any(|n| n.phone && (address == Some(n.address.as_str())
+        || kind == DeviceKind::Other && container.is_some_and(|c| n.container.as_deref() == Some(c))))
 }
 fn pnp_nodes()->Option<Vec<PnpNode>> {
     const BATTERY:DEVPROPKEY=DEVPROPKEY{fmtid:GUID::from_u128(0x104ea319_6ee2_4701_bd47_8ddbf425bbe5),pid:2};
@@ -150,7 +147,7 @@ fn discover(previous:&[Endpoint],nodes:&[PnpNode],stop:&AtomicBool,enhanced:bool
             };
             let container=address.as_ref().and_then(|a|nodes.iter().find(|n|&n.address==a&&n.container.is_some())).and_then(|n|n.container.clone());
             let kind=if uint16_property(&info,category)==Some(if ble {1} else {2})
-                || pnp_is_phone(nodes, address.as_deref(), container.as_deref())
+                || pnp_is_phone(nodes, address.as_deref(), container.as_deref(), kind)
             {DeviceKind::Phone} else {kind};
             let airpods_model=if paired {airpods_model(&info,address.as_deref(),nodes)} else {None};
             found.push(Endpoint{id:native_id,address,container,name,kind,ble,airpods_model,paired_address_type:address_type.filter(|_|paired)});
@@ -378,9 +375,12 @@ mod tests {
                 phone: is_classic_phone_cod(0x240418),
             },
         ];
-        assert!(pnp_is_phone(&nodes, Some("AABBCCDDEE01"), None));
-        assert!(pnp_is_phone(&nodes, None, Some("11223344556677889900AABBCCDDEEFF")));
-        assert!(!pnp_is_phone(&nodes, Some("AABBCCDDEE02"), Some("FFEEDDCCBBAA00998877665544332211")));
+        assert!(pnp_is_phone(&nodes, Some("AABBCCDDEE01"), None, DeviceKind::Other));
+        let group = nodes[0].container.as_deref();
+        assert!(pnp_is_phone(&nodes, Some("AABBCCDDEE03"), group, DeviceKind::Other));
+        assert!(pnp_is_phone(&nodes, None, group, DeviceKind::Other));
+        assert!(!pnp_is_phone(&nodes, Some("AABBCCDDEE02"), group, DeviceKind::Earbuds));
+        assert!(!pnp_is_phone(&nodes, Some("AABBCCDDEE02"), nodes[1].container.as_deref(), DeviceKind::Other));
     }
 
     #[test]

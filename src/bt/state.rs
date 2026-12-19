@@ -128,6 +128,22 @@ struct Entry {
 #[derive(Default)]
 pub(super) struct State {entries:Vec<Entry>,endpoints:Vec<Endpoint>,generation:u64}
 impl State {
+    fn matching_entries<'a>(&'a self, aliases:&'a BTreeSet<String>, kind:DeviceKind)->impl Iterator<Item=(usize,&'a Entry)> {
+        // 容器可能同时包含手机和耳机。未知服务优先跟随同地址端点，不能借它把二者合成一台手机。
+        let same_id=|e:&Entry| e.aliases.intersection(aliases).any(|id|!id.starts_with("container:"));
+        let phone=match kind {
+            DeviceKind::Phone=>true,
+            DeviceKind::Other=>self.entries.iter().find(|e|same_id(e)).map_or_else(
+                ||self.entries.iter().any(|e|e.kind==DeviceKind::Phone && !e.aliases.is_disjoint(aliases)),
+                |e|e.kind==DeviceKind::Phone),
+            _=>false,
+        };
+        self.entries.iter().enumerate().filter(move |(_,e)| {
+            if e.kind!=DeviceKind::Other && (e.kind==DeviceKind::Phone)!=phone {same_id(e)}
+            else {!e.aliases.is_disjoint(aliases)}
+        })
+    }
+
     pub fn discover(&mut self,mut endpoints:Vec<Endpoint>,now:Instant) {
         endpoints.sort_by(|a,b|a.id.cmp(&b.id));
         for entry in &mut self.entries {
@@ -136,7 +152,7 @@ impl State {
         }
         for endpoint in &endpoints {
             let aliases=endpoint.aliases();
-            let mut matches:Vec<_>=self.entries.iter().enumerate().filter(|(_,e)|!e.aliases.is_disjoint(&aliases)).map(|(i,_)|i).collect();
+            let mut matches:Vec<_>=self.matching_entries(&aliases,endpoint.kind).map(|(i,_)|i).collect();
             if matches.is_empty(){
                 self.generation+=1;
                 let key=endpoint.address.as_deref().and_then(normalize_address).map(|v|format!("mac:{v}")).unwrap_or_else(||format!("endpoint:{}",endpoint.id.to_ascii_uppercase()));
@@ -178,7 +194,7 @@ impl State {
 
     pub fn targets(&self)->Vec<Target> {
         self.endpoints.iter().filter_map(|endpoint|{
-            let aliases=endpoint.aliases();let entry=self.entries.iter().find(|e|e.connected&&!e.aliases.is_disjoint(&aliases))?;
+            let aliases=endpoint.aliases();let (_,entry)=self.matching_entries(&aliases,endpoint.kind).find(|(_,e)|e.connected)?;
             (entry.kind!=DeviceKind::Phone).then(||Target{endpoint:endpoint.clone(),key:entry.key.clone(),session:entry.session})
         }).collect()
     }

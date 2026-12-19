@@ -103,19 +103,16 @@ fn device_kind(name: &str, classic: bool, class: Option<u32>) -> DeviceKind {
     let xiaomi_phone = matches!(words.as_slice(),
         ["xiaomi" | "小米", model] | ["xiaomi" | "小米", model, "pro" | "ultra" | "lite"]
             if model.len() == 2 && model.bytes().all(|byte| byte.is_ascii_digit()));
-    let is_oneplus_model = |s: &str| {
-        let digits = s.trim_end_matches(|c: char| matches!(c, 't' | 'r' | 's' | 'v'));
+    let oneplus_phone = name.strip_prefix("一加").or_else(|| name.strip_prefix("oneplus")).is_some_and(|tail| {
+        // 互联端点可能省略品牌、Ace 和型号之间的空格。只接受完整机型，避免吞掉同品牌配件。
+        let tail = tail.trim_start_matches([' ', '-', '_']);
+        let model = tail.strip_prefix("ace").unwrap_or(tail);
+        let mut parts = model.split([' ', '-', '_']).filter(|s| !s.is_empty());
+        let Some(number) = parts.next() else { return false };
+        let digits = number.strip_suffix(['t', 'r', 's', 'v']).unwrap_or(number);
         matches!(digits.len(), 1..=2) && digits.bytes().all(|byte| byte.is_ascii_digit())
-    };
-    let oneplus_phone = match words.as_slice() {
-        ["oneplus" | "一加", "ace", model, ..] => is_oneplus_model(model),
-        ["oneplus" | "一加", model] | ["oneplus" | "一加", model, "pro" | "ultra" | "turbo"] => is_oneplus_model(model),
-        [first, rest @ ..] if first.starts_with("一加") => {
-            let tail = &first["一加".len()..];
-            (tail == "ace" && rest.first().is_some_and(|model| is_oneplus_model(model))) || is_oneplus_model(tail)
-        }
-        _ => false,
-    };
+            && matches!(parts.next(), None | Some("pro" | "ultra" | "turbo")) && parts.next().is_none()
+    });
     if xiaomi_phone || oneplus_phone || name.contains("iphone") || name.contains("手机") || word("smartphone") {
         Phone
     } else {
@@ -181,7 +178,8 @@ mod tests {
     fn identifies_phones_without_misclassifying_peripherals_from_the_same_brand() {
         for name in [
             "Xiaomi 15", "Xiaomi 15 Ultra", "小米 15",
-            "一加 Ace 6T", "一加Ace 6T", "一加 Ace 5 Pro", "一加 13", "OnePlus Ace 6T", "OnePlus 13R",
+            "一加 Ace 6T", "一加Ace 6T", "一加 Ace6T", "一加Ace6T", "一加 Ace 5 Pro", "一加 13",
+            "OnePlus Ace 6T", "OnePlus Ace6T", "OnePlusAce6T", "OnePlus 13R",
             "我的iPhone", "我的手机",
         ] {
             assert_eq!(device_kind(name, false, None), DeviceKind::Phone, "{name}");
@@ -193,6 +191,8 @@ mod tests {
         assert_eq!(device_kind("一加平板 Pro", false, None), DeviceKind::Tablet);
         assert_eq!(device_kind("OnePlus Pad 2", false, None), DeviceKind::Other);
         assert_eq!(device_kind("OnePlus Stylo 2", false, None), DeviceKind::Other);
+        assert_eq!(device_kind("一加13 Pad", false, None), DeviceKind::Other);
+        assert_eq!(device_kind("OnePlus Ace 6T Audio", false, None), DeviceKind::Other);
         assert_eq!(device_kind("已改名的鼠标", true, Some(2 << 8)), DeviceKind::Phone);
         assert_eq!(device_kind("已改名的键盘", false, Some(1 << 6)), DeviceKind::Phone);
     }
