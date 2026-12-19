@@ -61,20 +61,28 @@ pub fn observe(ctx:eframe::egui::Context,initial:Snapshot,input:Option<crate::in
         let mut previous_input=None;
         let mut sampled=crate::poll_clock::PollClock::default();
         let mut input_at=sampled;
+        let mut controls_at=sampled;
+        let mut meter=None;
         loop {
-            let identity=crate::input::State::identity();
-            let changed=identity.map(|state|(state.context,state.layout))!=current.input.map(|state|(state.context,state.layout));
-            if changed || crate::input::switch_recent() || input_at.ready(std::time::Duration::from_secs(1)){
-                current.input=crate::input::State::read();input_at=crate::poll_clock::PollClock::now();
+            if controls_at.ready(Duration::from_millis(100)) {
+                controls_at=crate::poll_clock::PollClock::now();
+                let identity=crate::input::State::identity();
+                let changed=identity.map(|state|(state.context,state.layout))!=current.input.map(|state|(state.context,state.layout));
+                if changed || crate::input::switch_recent() || input_at.ready(std::time::Duration::from_secs(1)){
+                    current.input=crate::input::State::read();input_at=crate::poll_clock::PollClock::now();
+                }
+                let activity = fullscreen(false);
+                if activity != last_fullscreen {
+                    last_fullscreen = activity;
+                    ctx.request_repaint();
+                }
             }
-            let activity = fullscreen(false);
-            if activity != last_fullscreen {
-                last_fullscreen = activity;
-                ctx.request_repaint();
+            if sampled.ready(Duration::from_millis(500)){
+                current.system.refresh_devices(&mut meter);
+                sampled=crate::poll_clock::PollClock::now();
             }
-            if sampled.ready(std::time::Duration::from_millis(500)){
-                current.system=Snapshot::read();sampled=crate::poll_clock::PollClock::now();
-            }
+            // 音量单独采样，复用默认端点，避免频繁查询网络、锁定键和音频设备。
+            current.system.sample_volume(&mut meter);
             #[cfg(feature="sdk-js")]
             {
                 current.plugin_input_state.update(previous_input,current.input,current.system.caps,current.system.num,current.system.scroll);
@@ -87,7 +95,7 @@ pub fn observe(ctx:eframe::egui::Context,initial:Snapshot,input:Option<crate::in
                     Err(mpsc::TrySendError::Full(_))=>{},
                 }
             }
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            std::thread::sleep(Duration::from_millis(50));
         }
     }).ok();
     rx
@@ -96,6 +104,14 @@ pub fn observe(ctx:eframe::egui::Context,initial:Snapshot,input:Option<crate::in
 pub enum NetworkKind { Wifi, Ethernet, #[default] Other }
 impl Snapshot {
     pub fn read() -> Self {
+        let mut state=Self::default();
+        let mut meter=None;
+        state.refresh_devices(&mut meter);
+        state.sample_volume(&mut meter);
+        state
+    }
+
+    fn refresh_devices(&mut self, meter:&mut Option<IAudioEndpointVolume>) {
         unsafe {
             let device=audio_device().ok();
             let audio_endpoint=device.as_ref().and_then(|d|d.GetId().ok()).and_then(|id|{
@@ -103,12 +119,9 @@ impl Snapshot {
                 windows::Win32::System::Com::CoTaskMemFree(Some(id.0 as _));
                 text
             });
-            let volume = device.and_then(|d|d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL,None).ok()).and_then(|a| {
-                Some((
-                    (a.GetMasterVolumeLevelScalar().ok()? * 100.0).round() as u32,
-                    a.GetMute().ok()?.as_bool(),
-                ))
-            });
+            if meter.is_none() || audio_endpoint.is_none() || self.audio_endpoint!=audio_endpoint {
+                *meter=device.and_then(|d|d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL,None).ok());
+            }
             let profile=windows::Networking::Connectivity::NetworkInformation::GetInternetConnectionProfile().ok();
             let network=profile.as_ref().and_then(|p|p.GetNetworkConnectivityLevel().ok()).is_some_and(|v|v==windows::Networking::Connectivity::NetworkConnectivityLevel::InternetAccess);
             let network_kind=profile.as_ref().map(|p| {
@@ -119,9 +132,19 @@ impl Snapshot {
             // 采样线程没有窗口循环，先检查自己的消息队列，再读取三个锁定键的切换位。
             let _=PeekMessageW(&mut MSG::default(),None,WM_KEYFIRST,WM_KEYLAST,PM_NOREMOVE);
             let toggled=|key:windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY|GetKeyState(i32::from(key.0))&1!=0;
-            Self{volume,audio_endpoint,network,network_kind,caps:toggled(VK_CAPITAL),num:toggled(VK_NUMLOCK),scroll:toggled(VK_SCROLL)}
+            *self=Self{volume:None,audio_endpoint,network,network_kind,caps:toggled(VK_CAPITAL),num:toggled(VK_NUMLOCK),scroll:toggled(VK_SCROLL)};
         }
     }
+
+    fn sample_volume(&mut self, meter:&mut Option<IAudioEndpointVolume>) {
+        let Some(a)=meter else {return};
+        match unsafe {(a.GetMasterVolumeLevelScalar(),a.GetMute())} {
+            (Ok(level),Ok(mute))=>self.volume=Some(((level*100.0).round() as u32,mute.as_bool())),
+            // 失效端点留到下次设备采样时重建，避免每帧重试。
+            _=>*meter=None,
+        }
+    }
+
     pub fn changes(&self, old: &Self) -> Vec<(String, String)> {
         let mut out = vec![];
         if self.audio_endpoint == old.audio_endpoint && self.volume != old.volume {
