@@ -3346,7 +3346,7 @@ impl App {
             }).collect();
             layout.reorder(&order);
         }
-        if self.taskbar_lane.is_some() {layout.fit(self.resident_limit(),0.85,&[bar::BELL,bar::PET]);}
+        if self.taskbar_lane.is_some() {layout.fit(self.resident_limit(),0.8,&[bar::BELL,bar::PET]);}
         if self.pet_enabled() {
             if let Some(a)=self.notice.as_ref().filter(|_|!self.compact_notices()&&!self.open){layout.x[bar::PET]=Some(22.0-(self.notice_size(a).0+self.pet_space())/2.0);}
             else if self.island_lyrics_active() {layout.x[bar::PET]=Some(60.0-self.lyric_bar_width()/2.0);}
