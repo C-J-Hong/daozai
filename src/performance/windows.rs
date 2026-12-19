@@ -738,14 +738,20 @@ struct Gpu {
     native_vendor: Option<(u32, u32)>,
 }
 
+fn desktop_output(mut outputs: impl Iterator<Item=bool>) -> Option<bool> {
+    // 没有输出接口与有接口但未连接桌面需要区分。第二块屏也可能是唯一启用的输出。
+    Some(outputs.next()? || outputs.any(|attached| attached))
+}
+
 impl Gpu {
     fn open() -> Option<Self> {
         let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.ok()?;
         let adapters: Vec<_> = (0..)
             .map_while(|i| unsafe { factory.EnumAdapters1(i) }.ok())
             .filter_map(|a| {
-                let output = unsafe { a.EnumOutputs(0) }.ok().map(|out|
-                    unsafe { out.GetDesc() }.is_ok_and(|desc| desc.AttachedToDesktop.as_bool()));
+                let output = desktop_output((0..)
+                    .map_while(|i| unsafe { a.EnumOutputs(i) }.ok())
+                    .map(|out| unsafe { out.GetDesc() }.is_ok_and(|desc| desc.AttachedToDesktop.as_bool())));
                 Some((unsafe { a.GetDesc1() }.ok()?, output))
             })
             .filter(|(d, _)| d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0)
@@ -937,6 +943,14 @@ impl Drop for Gpu {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn desktop_output_distinguishes_secondary_displays_from_an_idle_adapter() {
+        assert_eq!(desktop_output([false,true].into_iter()),Some(true));
+        assert_eq!(desktop_output([true,false].into_iter()),Some(true));
+        assert_eq!(desktop_output([false,false].into_iter()),Some(false));
+        assert_eq!(desktop_output(std::iter::empty()),None);
+    }
+
     #[test]
     fn counter_resets_and_adapter_changes_do_not_spike() {
         assert_eq!(cpu_load([20, 100], [40, 180]), Some(75.));
