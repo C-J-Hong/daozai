@@ -809,9 +809,9 @@ impl eframe::App for Shell {
                 .and_then(|d|self.taskbar_watch.as_ref()?.slot(d,self.native.as_ref()?.handle(),self.app.settings.taskbar_spot,self.hidden));
             self.app.set_taskbar_drop(slot);
             // 任务栏停在高层时挂不上去，岛体会被它挡住：先按普通底部停靠显示，挂上后再放进去。
-            let slot=slot.filter(|_|in_taskbar);
-            let attached=self.native.as_mut().is_some_and(|native|native.follow_taskbar(slot.map(|slot|slot.window)));
-            self.app.set_taskbar_slot(slot.filter(|_|attached));
+            // 拖动期间一直挂着，任务栏中途升到高层也能随时放回去。
+            let attached=self.native.as_mut().is_some_and(|native|native.follow_taskbar(slot.filter(|_|wanted).map(|slot|slot.window)));
+            self.app.set_taskbar_slot(slot.filter(|_|in_taskbar && attached));
             self.app.update_taskbar_lane(display.map(|d|d.bounds),ctx.pixels_per_point());
         }
         #[cfg(windows)]

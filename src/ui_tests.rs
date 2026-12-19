@@ -2305,6 +2305,8 @@ fn dragging_moves_the_island_in_and_out_of_the_taskbar() {
     assert!(saved.in_taskbar() && saved.taskbar_spot==TaskbarSpot::Tray && saved.island_offset==0);
     for _ in 0..90 {frame(&mut h,Some(Pos2::new(900.0,200.0)),None);}
 
+    assert!(h.app.toast.is_none(),"正常放进去不提示");
+
     // 原地按住再松手，不会离开任务栏。
     let start=header(&mut h);
     frame(&mut h,Some(start),Some(true));
@@ -2331,6 +2333,21 @@ fn dragging_moves_the_island_in_and_out_of_the_taskbar() {
     frame(&mut h,Some(Pos2::new(960.0,1080.0)),Some(false));
     let saved=Settings::load();
     assert_eq!((saved.dock,saved.taskbar,saved.island_offset),(Dock::Bottom,false,0));
+
+    // 任务栏停在高层、暂时挂不上：保留任务栏设置并说明原因，恢复后自动放进去。
+    let blocked=|h:&mut H,point:Option<Pos2>,button:Option<bool>| {
+        h.app.set_taskbar_drop(Some(taskbar_test_slot(15,620,false)));
+        h.app.set_taskbar_slot(None);h.app.update_taskbar_lane(Some(bounds),1.0);
+        let area=if h.app.settings.dock==Dock::Bottom {work}else{bounds};
+        island_drag_frame(h,area,1.0,point,button)
+    };
+    let start=header(&mut h);
+    blocked(&mut h,Some(start),Some(true));
+    for _ in 0..20 {blocked(&mut h,Some(Pos2::new(300.0,1170.0)),None);}
+    blocked(&mut h,Some(Pos2::new(300.0,1170.0)),Some(false));
+    assert!(Settings::load().in_taskbar() && h.app.toast.is_some(),"挂不上时给出说明");
+    for _ in 0..90 {frame(&mut h,Some(Pos2::new(900.0,200.0)),None);}
+    assert!(h.app.taskbar_lane.is_some(),"恢复后自动进入任务栏");
 }
 
 #[test]

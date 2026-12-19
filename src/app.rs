@@ -1188,7 +1188,7 @@ pub struct App {
     pub(crate) pet: crate::pet::Pet,
     pub(crate) last_drink: Option<(u32, usize)>,
     // 其它
-    toast: Option<(String, f64)>,
+    pub(crate) toast: Option<(String, f64)>,
     pub(crate) toast_below: bool,
     last_input: f64,
     system_idle: Option<f64>,
@@ -4852,6 +4852,11 @@ impl App {
                 self.position_drag=None;
                 self.hover_lock=true;
                 self.drag_stretch.target=0.0;
+                // 有空位却没放进去：任务栏停在高层，暂时挂不上。
+                if docked && was_docked && self.taskbar_drop.is_some() && self.taskbar_slot.is_none() {
+                    self.say(crate::tr!("任务栏暂时被系统占用，恢复后自动放进去", "The taskbar is busy. The island will move in when it is ready"));
+                    self.toast_below=true;
+                }
                 if let Some(glide)=&mut self.drag_glide {
                     glide.tune(GLIDE_SETTLE.0,GLIDE_SETTLE.1);
                     glide.target=self.settings.island_offset as f32;

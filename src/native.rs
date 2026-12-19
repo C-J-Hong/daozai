@@ -1129,6 +1129,10 @@ impl Window {
     pub fn follow_taskbar(&mut self,taskbar:Option<isize>)->bool {
         let owner=taskbar.map(|handle|HWND(handle as _)).filter(|hwnd|unsafe{IsWindow(*hwnd)}.as_bool());
         if owner.is_none() && self.taskbar_owned.is_empty() {return false;}
+        // 任务栏在高层时读不到属主。此时解除归属后没法再挂上，等它回到普通层再解除。
+        if owner.is_none() && self.taskbar_owned.iter().any(|&(hwnd,taskbar)|unsafe {
+            IsWindow(HWND(hwnd as _)).as_bool() && IsWindow(HWND(taskbar as _)).as_bool() && GetWindow(HWND(hwnd as _),GW_OWNER).unwrap_or_default().is_invalid()
+        }) {return false;}
         let wanted=owner.unwrap_or_default();
         let mut windows=vec![self.hwnd];
         if let Layering::Active(layered)=&self.layering {windows.push(layered.display());}
