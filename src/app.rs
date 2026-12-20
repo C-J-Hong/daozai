@@ -3557,7 +3557,7 @@ impl App {
         if sorting_shelf && (!self.open || self.page != SHELF_PAGE || self.shelf_tab != 0 || self.drag_hot
             || env.screen_locked || env.fullscreen_hidden || env.cancel_position_drag || island_prompt_pending || plugin_notice_detail
             || ctx.input(|i| i.key_pressed(egui::Key::Escape) || i.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(false)))
-                || !i.pointer.primary_released() && (!i.pointer.primary_down() || env.primary_down == Some(false)))) {
+                || env.primary_down.is_none() && !i.pointer.primary_released() && !i.pointer.primary_down())) {
             self.cancel_shelf_reorder();
             ctx.stop_dragging();
         }

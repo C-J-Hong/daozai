@@ -21,6 +21,7 @@ const TODO_TITLE_WIDTH: f32 = 179.0;
 
 pub(crate) struct ShelfReorder {
     from: usize,
+    to: usize,
     first: usize,
     grab_x: f32,
     edge: i8,
@@ -894,7 +895,7 @@ impl App {
                 ec.text(209.5, 108.0, crate::tr!("只记位置，不复制文件 · 点一下打开", "Stores file paths · Click to open"), size::TINY, W::Regular, theme::GRAY, H::Center);
             }
         } else {
-            self.shelf_row(&body, cmds, selecting);
+            self.shelf_row(&body, env, cmds, selecting);
         }
         if drag > 0.002 {
             self.drag_overlay(&c.faded(drag));
@@ -907,20 +908,37 @@ impl App {
         }
     }
 
-    // 拖动过程中只预览位置，落在文件行内时才改清单并保存一次。
-    fn shelf_reorder_preview(&mut self, c: &Card, left: f32) -> Option<(usize, usize, f32)> {
+    // 整个面板都能接住排序，拖出面板松手才取消。
+    fn shelf_reorder_preview(&mut self, c: &Card, env: &Env, left: f32) -> Option<(usize, usize, f32)> {
         let drag = self.shelf_reorder.as_mut()?;
         let n = self.shelf.items.len();
-        let (pointer, released) = c.ui.input(|i| (i.pointer.interact_pos(), i.pointer.primary_released()));
+        let (pointer, released) = c.ui.input(|i| {
+            // 同帧可能还有松手后的移动，落位以按键事件里的坐标为准。
+            for event in &i.events {
+                if let egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, .. } = event {
+                    return (Some(*pos), true);
+                }
+            }
+            // Windows 先报告松手时，用系统鼠标位置完成这次拖动。
+            if env.primary_down == Some(false) { (env.cursor, true) } else { (i.pointer.interact_pos(), false) }
+        });
+        if released { c.ui.ctx().stop_dragging(); }
         let Some(p) = pointer.map(|p| c.to_local(p))
-            .filter(|p| (36.0..=383.0).contains(&p.x) && (28.0..=108.0).contains(&p.y) && drag.from < n)
+            .filter(|p| (0.0..=crate::app::PW).contains(&p.x) && (0.0..=crate::app::PH).contains(&p.y) && drag.from < n)
         else {
             drag.edge = 0;
             if released { self.cancel_shelf_reorder(); }
             return None;
         };
         let x = (p.x - drag.grab_x).clamp(68.0, 351.0);
-        let to = (((x-left)/SHELF_SLOT + self.shelf_scroll.pos).round() as usize).min(n-1);
+        // 提起的卡片跟随手柄，落位按鼠标所在列算。跨过分界 6 点再换位，避免松手时跳格。
+        let slot = ((p.x - left) / SHELF_SLOT).clamp(0.0, 4.0) + self.shelf_scroll.pos;
+        let to = if (slot - drag.to as f32).abs() * SHELF_SLOT <= SHELF_SLOT / 2.0 + 6.0 {
+            drag.to
+        } else {
+            slot.round() as usize
+        }.min(n-1);
+        drag.to = to;
         if released {
             let from = drag.from;
             self.shelf_reorder = None;
@@ -948,11 +966,11 @@ impl App {
         Some((drag.from, to, x))
     }
 
-    fn shelf_row(&mut self, c: &Card, cmds: &mut Vec<Cmd>, selecting: bool) {
+    fn shelf_row(&mut self, c: &Card, env: &Env, cmds: &mut Vec<Cmd>, selecting: bool) {
         let n = self.shelf.items.len();
         let slot = SHELF_SLOT;
         let left = 209.5 - (n.min(5) as f32 - 1.0) * slot / 2.0;
-        let preview = if c.live { self.shelf_reorder_preview(c,left) } else { None };
+        let preview = if c.live { self.shelf_reorder_preview(c,env,left) } else { None };
         let held = preview.map(|(from,_,_)|from);
         let scroll = self.shelf_scroll.pos;
         let row = c.clipped(36.0, 28.0, 347.0, 100.0);
@@ -1055,9 +1073,10 @@ impl App {
                 continue;
             }
             if let Some(grip) = grip {
-                if grip.drag_started_by(egui::PointerButton::Primary) {
+                // 手柄只负责排序，按下就记住起点，才能接住下一帧内完成的快速拖放。
+                if grip.is_pointer_button_down_on() && c.ui.input(|i| i.pointer.primary_pressed()) {
                     let grab_x = c.ui.input(|input| input.pointer.press_origin()).map_or(-22.5, |pos| c.to_local(pos).x-x);
-                    self.shelf_reorder = Some(ShelfReorder { from:i, first:self.shelf_first, grab_x, edge:0, step_at:0.0 });
+                    self.shelf_reorder = Some(ShelfReorder { from:i, to:i, first:self.shelf_first, grab_x, edge:0, step_at:0.0 });
                     self.confirm_clear = None;
                     c.ui.ctx().request_repaint();
                 }
