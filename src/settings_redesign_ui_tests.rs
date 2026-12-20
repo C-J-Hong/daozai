@@ -432,13 +432,17 @@ fn settings_sidebar_keeps_about_visible_at_minimum_height() {
 #[test]
 fn settings_sidebar_keeps_icons_separated_when_resized() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    for size in [[929,750], [690,580], [600,450]] {
+    for size in [[929,750], [690,560], [600,450]] {
         let mut ui = SettingsSearchUi::at_size(crate::locale::Language::Chinese, crate::settings_theme::SettingsTheme::Dark, size);
         ui.capture(&format!("sidebar-{}.png", size[1]));
-        let y = |name| ui.text(name, true).unwrap().y;
+        let icons = ui.search_icons();
+        let icon = |name| {
+            let y = ui.text(name, true).unwrap().y;
+            icons.iter().find(|r| r.top() <= y && y <= r.bottom()).unwrap_or_else(|| panic!("缺少 {name} 图标"))
+        };
         for (first, second) in [("通用","外观"), ("音乐","专注与健康"), ("专注与健康","待办与置物")] {
-            let step = y(second) - y(first);
-            assert!(step >= 30.0, "{size:?} {first} 与 {second} 的图标中心只相隔 {step}");
+            let gap = icon(second).top() - icon(first).bottom();
+            assert!(gap >= 6.0, "{size:?} {first} 与 {second} 的图标间距只有 {gap}");
         }
         assert!(ui.text("关于", true).is_some());
     }
