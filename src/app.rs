@@ -1071,6 +1071,7 @@ pub struct App {
     #[cfg(windows)]
     pub(crate) shelf_tools: crate::shelf_tools::Tools,
     pub(crate) shelf_first: usize,
+    pub(crate) shelf_reorder: Option<crate::pages::ShelfReorder>,
     pub(crate) shelf_menu_rect: Option<Rect>,
     pub(crate) shelf_x: HashMap<PathBuf, Spring>,
     pub(crate) shelf_born: HashMap<PathBuf, f64>,
@@ -1391,6 +1392,7 @@ impl App {
             #[cfg(windows)]
             shelf_tools: Default::default(),
             shelf_first: 0,
+            shelf_reorder: None,
             shelf_menu_rect: None,
             shelf_x: HashMap::new(),
             shelf_born: HashMap::new(),
@@ -3550,7 +3552,16 @@ impl App {
                 let cursor = pointer - (self.content_origin(win) + offset).to_vec2();
                 crate::pages::TODO_LIST_RECT.contains(cursor)
             });
-        if !island_prompt_pending && !plugin_notice_detail && (!editing || scrolling_todo_editor) && page_hover && self.open && self.reveal > 0.95 {
+        // 手柄拖动独占这一次手势，避免 Esc 同时收起岛或滚轮切走页面。
+        let sorting_shelf = self.shelf_reorder.is_some();
+        if sorting_shelf && (!self.open || self.page != SHELF_PAGE || self.shelf_tab != 0 || self.drag_hot
+            || env.screen_locked || env.fullscreen_hidden || env.cancel_position_drag || island_prompt_pending || plugin_notice_detail
+            || ctx.input(|i| i.key_pressed(egui::Key::Escape) || i.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(false)))
+                || !i.pointer.primary_released() && (!i.pointer.primary_down() || env.primary_down == Some(false)))) {
+            self.cancel_shelf_reorder();
+            ctx.stop_dragging();
+        }
+        if !sorting_shelf && !island_prompt_pending && !plugin_notice_detail && (!editing || scrolling_todo_editor) && page_hover && self.open && self.reveal > 0.95 {
             let (scroll, left, right, esc) = ctx.input(|i| (i.raw_scroll_delta.y, i.key_pressed(egui::Key::ArrowLeft), i.key_pressed(egui::Key::ArrowRight), i.key_pressed(egui::Key::Escape)));
             if esc { self.hover_lock = true; }
             if !editing && (left || right) {
@@ -3688,7 +3699,7 @@ impl App {
         let hover_wants_open = (self.open || !self.settings.expand_on_click)
             && (page_hover || self.open && opening_area_hovered) && !self.hover_lock && !self.touch_hover_guard
             && (self.compact_notices() || self.notice.is_none() || self.open);
-        let want = plugin_notice_detail || self.hold_open || self.hotkey_waiting_for_mouse || hover_wants_open || self.open && on_notice || (self.open && self.t<self.forced_open_until) || (self.open && self.t<self.touch_hold_until) || self.drag_hot || plugin_drop_hovered || volume_dragging || time_dragging || (self.is_editing() && self.open);
+        let want = plugin_notice_detail || self.hold_open || self.hotkey_waiting_for_mouse || hover_wants_open || self.open && on_notice || (self.open && self.t<self.forced_open_until) || (self.open && self.t<self.touch_hold_until) || self.drag_hot || plugin_drop_hovered || volume_dragging || time_dragging || self.shelf_reorder.is_some() || (self.is_editing() && self.open);
         #[cfg(feature="sdk-js")]
         let want = {
             if crate::plugin_status_ui::plugin_actions_blocked(env) || plugin_notice_detail {
@@ -5014,6 +5025,9 @@ impl App {
     }
 
     pub fn dragging_position(&self)->bool {self.position_drag.is_some()}
+
+    /// 岛体不抢键盘焦点，拖动期间仍需接收系统的 Esc 和松手状态。
+    pub fn needs_drag_input(&self)->bool {self.dragging_position() || self.shelf_reorder.is_some()}
 
     /// 拖动中和落位期间窗口使用的位置（-1 … 1，不取整）；其余时候就是保存的位置。
     pub fn placement_offset(&self)->f32 {
@@ -6437,6 +6451,7 @@ impl App {
 
     pub fn on_drop(&mut self, files: Vec<PathBuf>) {
         if !self.settings.visible_pages[3] || files.is_empty() { return; }
+        self.cancel_shelf_reorder();
         self.shelf_tab = 0;
         #[cfg(windows)]
         {

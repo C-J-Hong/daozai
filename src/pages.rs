@@ -19,6 +19,16 @@ pub(crate) const TODO_LIST_RECT: Rect = Rect::from_min_max(Pos2::new(122.0, 31.0
 const TODO_TITLE_X: f32 = 150.0;
 const TODO_TITLE_WIDTH: f32 = 179.0;
 
+pub(crate) struct ShelfReorder {
+    from: usize,
+    first: usize,
+    grab_x: f32,
+    edge: i8,
+    step_at: f64,
+}
+
+const SHELF_SLOT: f32 = 68.0;
+
 struct TodoRowText {
     lines: Vec<String>,
     tag: String,
@@ -837,7 +847,7 @@ impl App {
         let selecting = n > 0 && drag <= 0.002 && self.shelf_tools_bar(c);
         #[cfg(not(windows))]
         let selecting = false;
-        if !selecting && n>5 {c.text(209.5,121.0,&crate::tr!("{first}–{last} / {n} · 滚轮查看", "{first}–{last} / {n} · Scroll for more"; first=self.shelf_first+1,last=(self.shelf_first+5).min(n)),10.5,W::Regular,theme::DIM,H::Center);}
+        if !selecting && n>5 && self.shelf_reorder.is_none() {c.text(209.5,121.0,&crate::tr!("{first}–{last} / {n} · 滚轮查看", "{first}–{last} / {n} · Scroll for more"; first=self.shelf_first+1,last=(self.shelf_first+5).min(n)),10.5,W::Regular,theme::DIM,H::Center);}
 
         if !selecting && n > 0 {
             // 「添加」左边的「清空」：第一次点变红，3 秒内再点才真正清空。
@@ -874,7 +884,7 @@ impl App {
         }
 
         let body = c.faded(lerp(1.0, 0.14, drag));
-        if n == 0 {
+        if self.shelf.items.is_empty() {
             let a = 1.0 - drag;
             if a > 0.0 {
                 let ec = body.faded(a);
@@ -884,18 +894,66 @@ impl App {
                 ec.text(209.5, 108.0, crate::tr!("只记位置，不复制文件 · 点一下打开", "Stores file paths · Click to open"), size::TINY, W::Regular, theme::GRAY, H::Center);
             }
         } else {
-            self.shelf_row(&body, cmds);
+            self.shelf_row(&body, cmds, selecting);
         }
         if drag > 0.002 {
             self.drag_overlay(&c.faded(drag));
         }
     }
 
-    fn shelf_row(&mut self, c: &Card, cmds: &mut Vec<Cmd>) {
+    pub(crate) fn cancel_shelf_reorder(&mut self) {
+        if let Some(drag) = self.shelf_reorder.take() {
+            self.shelf_first = drag.first.min(self.shelf.items.len().saturating_sub(5));
+        }
+    }
+
+    // 拖动过程中只预览位置，落在文件行内时才改清单并保存一次。
+    fn shelf_reorder_preview(&mut self, c: &Card, left: f32) -> Option<(usize, usize, f32)> {
+        let drag = self.shelf_reorder.as_mut()?;
         let n = self.shelf.items.len();
-        let slot = 68.0;
-        let center = 209.5;
-        let visible = n.min(5) as f32;
+        let (pointer, released) = c.ui.input(|i| (i.pointer.interact_pos(), i.pointer.primary_released()));
+        let Some(p) = pointer.map(|p| c.to_local(p))
+            .filter(|p| (36.0..=383.0).contains(&p.x) && (28.0..=108.0).contains(&p.y) && drag.from < n)
+        else {
+            drag.edge = 0;
+            if released { self.cancel_shelf_reorder(); }
+            return None;
+        };
+        let x = (p.x - drag.grab_x).clamp(68.0, 351.0);
+        let to = (((x-left)/SHELF_SLOT + self.shelf_scroll.pos).round() as usize).min(n-1);
+        if released {
+            let from = drag.from;
+            self.shelf_reorder = None;
+            if from != to {
+                let path = self.shelf.items.remove(from);
+                self.shelf.items.insert(to, path);
+                self.shelf.save();
+            }
+            return None;
+        }
+        let edge = if p.x < 60.0 && self.shelf_first > 0 { -1 }
+            else if p.x > 359.0 && self.shelf_first + 5 < n { 1 } else { 0 };
+        if edge != drag.edge {
+            drag.edge = edge;
+            drag.step_at = self.t + 0.35;
+        }
+        if edge != 0 {
+            if self.t >= drag.step_at {
+                self.shelf_first = self.shelf_first.saturating_add_signed(edge as isize);
+                drag.step_at = self.t + 0.25;
+            }
+            c.ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(drag.step_at - self.t));
+        }
+        c.ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        Some((drag.from, to, x))
+    }
+
+    fn shelf_row(&mut self, c: &Card, cmds: &mut Vec<Cmd>, selecting: bool) {
+        let n = self.shelf.items.len();
+        let slot = SHELF_SLOT;
+        let left = 209.5 - (n.min(5) as f32 - 1.0) * slot / 2.0;
+        let preview = if c.live { self.shelf_reorder_preview(c,left) } else { None };
+        let held = preview.map(|(from,_,_)|from);
         let scroll = self.shelf_scroll.pos;
         let row = c.clipped(36.0, 28.0, 347.0, 100.0);
         let dt = self.dt;
@@ -903,18 +961,35 @@ impl App {
         let first = (scroll as usize).min(n.saturating_sub(5));
         let range = first.saturating_sub(3)..(first+8).min(n);
         self.icons.retain(&self.shelf.items[first.saturating_sub(12)..(first+17).min(n)]);
-        self.shelf_x.retain(|p,_|self.shelf.items[range.clone()].contains(p));
-        for i in range {
+        self.shelf_x.retain(|p,_|self.shelf.items[range.clone()].contains(p) || held.is_some_and(|i| p==&self.shelf.items[i]));
+        if let Some((_,to,_)) = preview {
+            let x = left + (to as f32 - scroll) * slot;
+            row.dashed(x-30.0,31.0,60.0,76.0,9.0,1.0,theme::BLUE,0.0);
+            c.text(209.5,121.0,&crate::tr!("移到第 {index} 位 · Esc 取消", "Move to {index} · Esc to cancel"; index=to+1),10.5,W::Regular,theme::GRAY,H::Center);
+        } else if self.shelf_reorder.is_some() {
+            c.text(209.5,121.0,crate::tr!("松手取消排序", "Release to cancel"),10.5,W::Regular,theme::GRAY,H::Center);
+        }
+        // 被提起的文件最后绘制，跨过首屏后也保留它，其他文件沿用原来的位置动画让位。
+        for i in range.filter(|i| Some(*i) != held).chain(held) {
             let p = &self.shelf.items[i];
-            let target = center + (i as f32 - scroll - (visible - 1.0) / 2.0) * slot;
+            let index = match preview {
+                Some((from,to,_)) if from < i && i <= to => i-1,
+                Some((from,to,_)) if to <= i && i < from => i+1,
+                _ => i,
+            };
+            let target = left + (index as f32 - scroll) * slot;
             let age = self.shelf_born.get(p).map(|at|(self.t-at) as f32).filter(|age|*age<0.65);
             let s = if let Some(s) = self.shelf_x.get_mut(p) { s } else {
                 // 新放入的从右侧滑进来；启动时已有的直接就位
                 let start = if age.is_some_and(|t| t<0.35) { target + slot * 0.9 } else { target };
                 self.shelf_x.entry(p.clone()).or_insert_with(|| Spring::new(start, 230.0, 0.9))
             };
-            s.target = target;
-            s.step(dt);
+            if let Some((_,_,x)) = preview.filter(|(from,_,_)| *from == i) {
+                s.snap(x);
+            } else {
+                s.target = target;
+                s.step(dt);
+            }
             let x = s.pos;
             if x < 0.0 || x > 420.0 {
                 continue;
@@ -927,8 +1002,11 @@ impl App {
             }
             let p = &p.clone();
             let r = row.hit_drag(x - 31.0, 30.0, 62.0, 78.0, ("shelf", p));
-            let show_hint=self.shelf_menu_rect.is_none() && !r.context_menu_opened() && !r.secondary_clicked();
-            if show_hint {
+            let grip = (n > 1 && !selecting && (self.shelf_reorder.is_none() || held == Some(i)))
+                .then(|| row.hit_drag(x-31.0,30.0,17.0,19.0,("shelf-grip",p)));
+            let on_grip = grip.as_ref().is_some_and(|g| g.hovered() || g.is_pointer_button_down_on());
+            let show_hint=self.shelf_reorder.is_none() && self.shelf_menu_rect.is_none() && !r.context_menu_opened() && !r.secondary_clicked();
+            if show_hint && !on_grip {
                 let hint=p.display().to_string();
                 #[cfg(windows)]
                 let hint=if let Some(selected)=self.shelf_tools.selection.as_ref().filter(|s|s.contains(p)) {
@@ -943,7 +1021,10 @@ impl App {
                 flash.fill(x-31.0,30.0,62.0,77.0,10.0,Color32::from_rgba_unmultiplied(50,159,250,55));
                 flash.stroke(x-31.0,30.0,62.0,77.0,10.0,1.0,theme::CYAN);
             }
-            if h > 0.01 {
+            if held == Some(i) {
+                cc.fill(x-31.0,30.0,62.0,78.0,10.0,Color32::from_rgb(31,48,67));
+                cc.stroke(x-31.0,30.0,62.0,78.0,10.0,1.0,theme::BLUE);
+            } else if h > 0.01 && self.shelf_reorder.is_none() {
                 cc.fill(x - 31.0, 30.0, 62.0, 78.0, 10.0, Color32::from_white_alpha((16.0 * h) as u8));
             }
             let lift = -2.0 * h + (1.0 - appear) * 8.0;
@@ -973,6 +1054,27 @@ impl App {
                 }
                 continue;
             }
+            if let Some(grip) = grip {
+                if grip.drag_started_by(egui::PointerButton::Primary) {
+                    let grab_x = c.ui.input(|input| input.pointer.press_origin()).map_or(-22.5, |pos| c.to_local(pos).x-x);
+                    self.shelf_reorder = Some(ShelfReorder { from:i, first:self.shelf_first, grab_x, edge:0, step_at:0.0 });
+                    self.confirm_clear = None;
+                    c.ui.ctx().request_repaint();
+                }
+                if r.hovered() || on_grip || held == Some(i) {
+                    if on_grip {
+                        row.circle(x-22.5,39.0,7.5,Color32::from_rgb(26,84,143));
+                    }
+                    let ink = if on_grip || held == Some(i) {theme::WHITE} else {theme::GRAY};
+                    for dx in [-24.5,-20.5] {
+                        for y in [35.0,39.0,43.0] {row.circle(x+dx,y,1.2,ink);}
+                    }
+                }
+                if show_hint {
+                    grip.on_hover_cursor(egui::CursorIcon::Grab).on_hover_text(crate::tr!("拖动调整顺序", "Drag to reorder"));
+                }
+            }
+            if self.shelf_reorder.is_some() {continue;}
             if r.drag_started() && p.exists() {cmds.push(Cmd::DragFiles(vec![p.clone()]));}
             let remove=row.hit(x+15.0,30.0,17.0,18.0,("shelf-remove",p));
             let remove_card=row.faded(a);

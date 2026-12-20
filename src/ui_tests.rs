@@ -6351,6 +6351,133 @@ fn timer_counts_elapsed_time_after_sleep() {
     assert!(h.app.pomo.remaining < 61.0, "挂起恢复后必须补算实际流逝时间");
 }
 
+fn shelf_with_files(count:usize) -> H {
+    let mut h=H::new();
+    let dir=crate::model::config_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    for i in 0..count {
+        let path=dir.join(format!("资料{i}.txt"));
+        std::fs::write(&path,format!("内容{i}")).unwrap();
+        h.app.shelf.add(&path).unwrap();
+    }
+    h.app.show_page(crate::app::SHELF_PAGE);
+    h.hover(H::local(210.,70.),1.);
+    h.cmds.clear();
+    h
+}
+
+fn shelf_press(h:&mut H, at:Pos2, pressed:bool) {
+    h.cursor=Some(at);
+    h.frame(vec![egui::Event::PointerMoved(at)]);
+    h.frame(vec![egui::Event::PointerButton{pos:at,button:egui::PointerButton::Primary,pressed,modifiers:Default::default()}]);
+}
+
+#[test]
+fn shelf_reorder_only_saves_on_handle_release_and_body_still_drags_out() {
+    let _guard=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=shelf_with_files(3);
+    let mut expected=h.app.shelf.items.clone();
+    let grip=H::local(119.,39.);
+    let end=H::local(255.,45.);
+    shelf_press(&mut h,grip,true);
+    h.hover(end,0.25);
+    assert!(!h.cmds.iter().any(|cmd|matches!(cmd,crate::app::Cmd::DragFiles(_))),"拖手柄不应移交系统拖放");
+    assert_eq!(crate::model::Shelf::load().items,expected);
+    shelf_press(&mut h,end,false);
+    expected.rotate_left(1);
+    assert_eq!(h.app.shelf.items,expected);
+    assert_eq!(crate::model::Shelf::load().items,expected);
+    assert_eq!(std::fs::read_to_string(&expected[2]).unwrap(),"内容0");
+    h.hover(H::local(142.,54.),0.5);
+    shelf_press(&mut h,H::local(142.,54.),true);
+    h.hover(H::local(188.,72.),0.1);
+    assert!(h.cmds.iter().any(|cmd|matches!(cmd,crate::app::Cmd::DragFiles(files) if files==&expected[..1])));
+    assert_eq!(h.app.shelf.items,expected);
+}
+
+#[test]
+fn shelf_reorder_clear_and_refill_leaves_no_stale_drag() {
+    let _guard=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=shelf_with_files(3);
+    let paths=h.app.shelf.items.clone();
+    h.click_text(crate::tr!("清空","Clear"));
+    h.frame(vec![]);
+    h.click_text(crate::tr!("确认","Confirm"));
+    h.frame(vec![]);
+    assert!(h.app.shelf.items.is_empty() && crate::model::Shelf::load().items.is_empty());
+    h.app.on_drop(paths.clone());
+    h.hover(H::local(142.,50.),0.7);
+    assert_eq!(h.app.shelf.items,paths);
+    assert!(h.app.shelf_reorder.is_none());
+}
+
+#[test]
+fn shelf_reorder_escape_click_and_focus_loss_keep_order() {
+    let _guard=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=shelf_with_files(3);
+    let before=h.app.shelf.items.clone();
+    let grip=H::local(255.,39.);
+    h.hover(H::local(278.,51.),0.7);
+    h.hover(grip,0.7);
+    assert_eq!(h.cursor_icon,egui::CursorIcon::Grab);
+    assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()==crate::tr!("拖动调整顺序","Drag to reorder"))));
+    assert!(!h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.text().contains("资料2.txt") && t.galley.text().contains(std::path::MAIN_SEPARATOR))));
+    h.click(grip);
+    for cancel in [
+        egui::Event::Key{key:egui::Key::Escape,physical_key:None,pressed:true,repeat:false,modifiers:Default::default()},
+        egui::Event::WindowFocused(false),
+    ] {
+        shelf_press(&mut h,grip,true);
+        let start=H::local(119.,39.);
+        h.hover(start,0.2);
+        assert!(h.app.needs_drag_input() && !h.app.dragging_position());
+        h.frame(vec![cancel]);
+        assert!(!h.app.needs_drag_input() && h.app.open);
+        shelf_press(&mut h,start,false);
+        h.hover(grip,0.6);
+        assert_eq!(h.app.shelf.items,before);
+        assert_eq!(crate::model::Shelf::load().items,before);
+    }
+    assert!(!h.cmds.iter().any(|cmd|matches!(cmd,crate::app::Cmd::DragFiles(_)|crate::app::Cmd::Open(_))));
+}
+
+#[test]
+fn shelf_reorder_moves_across_both_edges_without_changing_page() {
+    let _guard=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=shelf_with_files(9);
+    let mut expected=h.app.shelf.items.clone();
+    for (grip,edge) in [(51.,375.),(323.,42.)] {
+        shelf_press(&mut h,H::local(grip,39.),true);
+        let p=H::local(edge,52.);
+        h.hover(p,1.8);
+        h.wheel(-60.);
+        shelf_press(&mut h,p,false);
+        if edge>100. {expected.rotate_left(1);}else{expected.rotate_right(1);}
+        assert_eq!(h.app.page,crate::app::SHELF_PAGE);
+        assert_eq!(h.app.shelf.items,expected);
+        assert_eq!(crate::model::Shelf::load().items,expected);
+        h.hover(H::local(210.,65.),0.5);
+    }
+}
+
+#[test]
+fn shelf_reorder_scrolls_at_the_edge_and_can_cancel() {
+    let _guard=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=shelf_with_files(8);
+    let old=h.app.shelf.items.clone();
+    shelf_press(&mut h,H::local(51.,39.),true);
+    let edge=H::local(375.,58.);
+    h.hover(edge,0.08);
+    assert_eq!(h.app.shelf_first,0);
+    h.hover(edge,1.4);
+    assert_eq!(h.app.shelf_first,3,"拖到右边缘应能跨过首屏五项");
+    shelf_press(&mut h,H::local(390.,150.),false);
+    assert_eq!(h.app.shelf_first,0);
+    assert_eq!(h.app.shelf.items,old);
+    assert_eq!(crate::model::Shelf::load().items,old);
+    assert!(!h.cmds.iter().any(|cmd|matches!(cmd,crate::app::Cmd::DragFiles(_)|crate::app::Cmd::Open(_))));
+}
+
 #[test]
 #[cfg(windows)]
 fn shelf_tools_drag_only_checked_items_in_shelf_order() {
