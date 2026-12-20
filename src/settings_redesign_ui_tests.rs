@@ -407,24 +407,44 @@ fn settings_every_tab_renders_with_modules_on_and_off(){
     }
 }
 
-/// 设置窗口拉到最小（600×450）时，天气、时光岛和「关于」仍在可见区内。
+/// 最小窗口保留清晰的行距，滚到底部可进入靠后的功能，页脚始终可见。
 #[test]
-fn settings_sidebar_keeps_about_visible_at_minimum_height(){
-    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
-    let mut h=H::new();h.app.open_settings();h.ctx.set_embed_viewports(false);
-    let output=std::sync::Arc::new(Mutex::new(None));let capture=output.clone();
-    egui::Context::set_immediate_viewport_renderer(move|ctx,mut viewport|{
-        let id=viewport.ids.this;
-        let raw=egui::RawInput{viewport_id:id,screen_rect:Some(Rect::from_min_size(Pos2::ZERO,egui::vec2(600.0,450.0))),
-            viewports:std::iter::once((id,egui::ViewportInfo::default())).collect(),..Default::default()};
-        *capture.lock().unwrap()=Some(ctx.run(raw,|ctx|(viewport.viewport_ui_cb)(ctx)));
-    });
-    for _ in 0..3 {let _=h.ctx.run(Default::default(),|ctx|h.app.settings_ui(ctx,false));}
-    let frame=output.lock().unwrap().take().unwrap();
-    for label in ["通用","天气","时光岛","关于"] {
-        let rect=frame.shapes.iter().find_map(|s|match &s.shape{egui::Shape::Text(t) if t.galley.text()==label && t.pos.x<180.0=>Some(t.visual_bounding_rect()),_=>None})
-            .unwrap_or_else(||panic!("侧栏缺少 {label}"));
-        assert!(rect.bottom()<=450.0,"{label} 超出窗口底部：{rect:?}");
+fn settings_sidebar_keeps_about_visible_at_minimum_height() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut ui = SettingsSearchUi::new(crate::locale::Language::Chinese);
+    let about = ui.text("关于", true).unwrap();
+    let general = ui.text("通用", true).unwrap();
+    ui.frame(vec![egui::Event::PointerMoved(general)]);
+    ui.frame(vec![egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -480.0), modifiers: egui::Modifiers::NONE,
+    }]);
+    for _ in 0..30 { ui.frame(vec![]); }
+    ui.capture("sidebar-scrolled.png");
+    assert_eq!(ui.text("关于", true), Some(about));
+    #[cfg(feature="sdk-js")]
+    assert!(ui.text("插件", true).unwrap().y < about.y);
+    assert!(ui.text("天气", true).is_some());
+    let time = ui.text("时光岛", true).unwrap();
+    ui.click_at(time);
+    assert_eq!(ui.h.app.settings_tab, crate::extras::SETTINGS_TAB_TIME_ISLAND);
+}
+
+#[test]
+fn settings_sidebar_keeps_icons_separated_when_resized() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    for size in [[929,750], [690,560], [600,450]] {
+        let mut ui = SettingsSearchUi::at_size(crate::locale::Language::Chinese, crate::settings_theme::SettingsTheme::Dark, size);
+        ui.capture(&format!("sidebar-{}.png", size[1]));
+        let icons = ui.search_icons();
+        let icon = |name| {
+            let y = ui.text(name, true).unwrap().y;
+            icons.iter().find(|r| r.top() <= y && y <= r.bottom()).unwrap_or_else(|| panic!("缺少 {name} 图标"))
+        };
+        for (first, second) in [("通用","外观"), ("音乐","专注与健康"), ("专注与健康","待办与置物")] {
+            let gap = icon(second).top() - icon(first).bottom();
+            assert!(gap >= 6.0, "{size:?} {first} 与 {second} 的图标间距只有 {gap}");
+        }
+        assert!(ui.text("关于", true).is_some());
     }
 }
 
@@ -689,7 +709,7 @@ fn settings_search_selected_rows_have_native_vertical_padding() {
             let (plate, clip) = ui.sidebar_highlight(selected).expect("搜索选中底板");
             assert!(clip.contains_rect(plate), "{name} {kind} 选中圆角须完整");
             let icons = ui.search_icons();
-            assert_eq!(icons.len(), 4);
+            assert_eq!(icons.len(), 5);
             let icon = icons[index];
             let content_top = icon.top();
             assert_eq!(content_top, [51.0, 86.0][index]);
@@ -1565,8 +1585,9 @@ fn settings_search_matches_visual_geometry_and_supports_native_editing() {
         assert_eq!(field(&ui), initial);
 
         let icons = ui.search_icons();
-        assert_eq!(icons.len(), 4);
-        let tops = [51.0, 86.0, 138.0, 190.0];
+        let tops = [51.0, 86.0, 138.0, 190.0, 242.0];
+        assert_eq!(icons.len(), tops.len());
+        assert!(ui.text("浏览器媒体", true).is_some());
         for (icon, top) in icons.iter().zip(tops) {
             assert_eq!(rect_json(*icon), [19.5, top, 23.0, 23.0]);
         }
