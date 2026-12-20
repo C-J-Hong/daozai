@@ -518,6 +518,8 @@ pub struct FrameOut {
     pub hit: Rect,
     /// 切到较矮页面时，原页边缘临时保留的续滚范围，不参与绘制或点击命中。
     pub page_scroll_area: Option<Rect>,
+    /// 收起细线外的悬停感应区，只供原生窗口唤醒绘制，不参与点击或滚轮命中。
+    pub strip_hover_area: Option<Rect>,
     /// 光标停在原触发区的岛外部分时，由原生监视线程检测移动。
     pub watch_outside_hover: bool,
     /// 极简细条只感应悬停，鼠标点击交给下面的应用。
@@ -3451,14 +3453,20 @@ impl App {
         let bridge=self.taskbar_bridge(win,self.last_island);
         let inside = !env.fullscreen_hidden && env.cursor.is_some_and(|c| hit.contains(c) || bridge.is_some_and(|r|r.contains(c)) || previous_menu.is_some_and(|r|r.contains(c)));
         let can_keep_hover = !env.fullscreen_hidden && !env.screen_locked && self.position_drag.is_none();
-        // 细线只放宽悬停判定，点击、滚轮和系统穿透仍使用原来的命中矩形。
-        let near_strip = can_keep_hover && !self.open && self.settings.wide_minimal_hover
+        // 以静止细线为准，避免收起动画和悬停形变把感应区撑到标签栏以外。
+        let strip_hover_area = (can_keep_hover && self.settings.wide_minimal_hover
             && !self.settings.expand_on_click && self.effective_minimal() && !self.follow.minimal()
-            && self.notice.is_none() && self.notification_bell().is_none() && !self.island_lyrics_active()
-            && env.cursor.is_some_and(|point| {
-                let margin = if side {Vec2::new(8.,12.)} else {Vec2::new(12.,8.)};
-                hit.expand2(margin).contains(point) && env.screen.is_none_or(|screen|screen.contains(point))
+            && self.notice.is_none() && self.notification_bell().is_none() && !self.island_lyrics_active())
+            .then(|| {
+                let (w,h)=self.base_size();
+                let margin=if side {Vec2::new(20.,42.)} else {Vec2::new(42.,20.)};
+                self.island_rect(win,w,h).translate(offset).expand2(margin)
+                    .intersect(env.screen.map_or(win,|screen|win.intersect(screen)))
             });
+        // 和原生唤醒区一样，右边和下边不包括在内，避免吃到相邻屏幕的首个像素。
+        let near_strip = !self.open && strip_hover_area.zip(env.cursor).is_some_and(|(area,point)| {
+            (area.left()..area.right()).contains(&point.x) && (area.top()..area.bottom()).contains(&point.y)
+        });
         // 先注册背景按钮，让后绘制的时钟、音乐和常驻入口优先处理各自的点击。
         let click_open = self.settings.expand_on_click && !self.open && can_keep_hover
             && !self.follow.minimal() && !self.touch_hover_guard && !self.drag_hot
@@ -3697,7 +3705,8 @@ impl App {
         let alpha=self.follow.alpha(env.t);
         if alpha<1.0 {ui.multiply_opacity(alpha);}
         let want = want && !hotkey_closed && !self.follow.minimal();
-        self.morph(want, hotkey_closed, env.t, dt);
+        let hover_delay=self.settings.expand_speed.hover_delay(self.effective_minimal() && !near_strip);
+        self.morph(want, hotkey_closed, hover_delay, env.t, dt);
         #[cfg(feature="sdk-js")]
         if !self.open || env.screen_locked || env.fullscreen_hidden {
             if let Some(saved) = self.pinned_return_page.take() {
@@ -4237,6 +4246,7 @@ impl App {
             resident_clip,
             hit: rel(next_hit),
             page_scroll_area:self.page_scroll_area.or(canvas_scroll).map(rel),
+            strip_hover_area:strip_hover_area.filter(|_|minimal_strip && !self.open).map(rel),
             watch_outside_hover:opening_area_hovered && !inside || self.open && (self.t<self.touch_hold_until || self.t<self.touch_recent_until),
             click_through: minimal_strip && !self.open && self.position_drag.is_none(),
             notice_hit:notice_shape.into_iter().chain(notice_details).chain(messenger_rect).chain(self.shelf_menu_rect).reduce(|a,b|a.union(b)).map(rel),
@@ -5073,7 +5083,7 @@ impl App {
     }
 
     /// 悬停状态机：意图缓冲 → 弹簧展开 → 离开延迟 → 临界阻尼收起；全程可打断。
-    fn morph(&mut self, want: bool, close_now: bool, t: f64, dt: f32) {
+    fn morph(&mut self, want: bool, close_now: bool, hover_delay: f64, t: f64, dt: f32) {
         let (bw, bh) = self.base_size();
         if self.fullscreen_hidden || self.position_drag.is_some() {
             // 全屏期间清掉悬停意图，鼠标离开原区域后才重新接受悬停。
@@ -5094,8 +5104,7 @@ impl App {
         } else if want {
             self.leave_since = None;
             let since = *self.hover_since.get_or_insert(t);
-            let intent = self.settings.expand_speed.hover_delay(self.effective_minimal());
-            if !self.open && (self.drag_hot || t - since >= intent) {
+            if !self.open && (self.drag_hot || t - since >= hover_delay) {
                 self.expand_page();
                 if self.drag_hot {
                     // 拖入不等缓冲，直接给一点初速度，30 ms 内就能看到形变

@@ -4297,6 +4297,60 @@ fn wide_minimal_hover_leaves_the_surrounding_click_area_untouched() {
 }
 
 #[test]
+fn wide_minimal_hover_reaches_the_screen_edge_and_nearby_tabs_on_each_dock() {
+    use crate::model::{Dock,IslandShape};
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    for dock in [Dock::Top,Dock::Bottom,Dock::Left,Dock::Right] {
+        let mut h=H::new();
+        h.app.settings.dock=dock;
+        h.app.settings.island_shape=if matches!(dock,Dock::Bottom|Dock::Right) {IslandShape::Pill}else{IslandShape::Notch};
+        h.app.settings.wide_minimal_hover=true;
+        h.app.settings.browser_minimal=true;
+        h.browser_at_top=Some(true);
+        let (w,height)=(crate::side_dock::SIDE_W,crate::side_dock::SIDE_H);
+        let point=|along:f32,depth:f32|match dock {
+            Dock::Top=>Pos2::new(w/2.0+along,depth),
+            Dock::Bottom=>Pos2::new(w/2.0+along,height-depth),
+            Dock::Left=>Pos2::new(depth,height/2.0+along),
+            Dock::Right=>Pos2::new(w-depth,height/2.0+along),
+        };
+        for _ in 0..60 {side_frame_with(&mut h,None);}
+        for cursor in [point(80.,1.),point(0.,36.),point(64.,1.)] {
+            for _ in 0..35 {side_frame_with(&mut h,Some(cursor));}
+            assert!(!h.app.open,"{dock:?} 不应在感应区外的 {cursor:?} 展开");
+        }
+        for cursor in [point(-52.,1.),point(52.,20.)] {
+            let first=side_frame_with(&mut h,Some(cursor));
+            assert!(first.click_through && !first.hit.contains(cursor),"{dock:?} 扩展区只感应悬停");
+            assert!(first.strip_hover_area.is_some_and(|r|r.contains(cursor)),"系统在透明区也要能唤醒绘制");
+            for _ in 0..30 {side_frame_with(&mut h,Some(cursor));}
+            assert!(h.app.open,"{dock:?} 在 {cursor:?} 停稳后应展开");
+            assert!(side_frame_with(&mut h,Some(cursor)).strip_hover_area.is_none());
+            for _ in 0..60 {side_frame_with(&mut h,None);}
+            assert!(!h.app.open);
+        }
+        h.app.settings.expand_on_click=true;
+        assert!(side_frame_with(&mut h,None).strip_hover_area.is_none());
+    }
+}
+
+#[test]
+fn wide_minimal_hover_uses_normal_dwell_and_resets_on_exit() {
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.app.settings.minimal=true;
+    h.app.settings.wide_minimal_hover=true;
+    for _ in 0..60 {h.frame(vec![]);}
+    let cursor=Pos2::new(WIN_W/2.,10.);
+    h.hover(cursor,0.15);
+    h.hover(Pos2::new(WIN_W/2.,45.),0.05);
+    h.hover(cursor,0.15);
+    assert!(!h.app.open && h.click_through,"短暂经过或分两次划过时不应展开");
+    h.hover(cursor,0.12);
+    assert!(h.app.open,"开启放宽后，标准档应和普通岛一样只等 0.2 秒");
+}
+
+#[test]
 fn click_expansion_ignores_hover_and_keeps_leave_to_close() {
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     for minimal in [false,true] {

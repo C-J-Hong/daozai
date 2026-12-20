@@ -1278,9 +1278,10 @@ impl eframe::App for Shell {
             }
             let pill_hover=(interactive && out.resident_clip.is_some()
                 && self.app.pill()).then_some(out.hit);
+            let strip_hover=out.strip_hover_area.filter(|_|interactive);
             let outside_hover_cursor=env.desktop_cursor.filter(|_| interactive && out.watch_outside_hover);
             let hover_start=Instant::now();
-            native.watch_outside_hover(pill_hover,outside_hover_cursor,ppp,self.app.settings.dock);
+            native.watch_outside_hover(pill_hover,strip_hover,outside_hover_cursor,ppp,self.app.settings.dock);
             let now=Instant::now();
             native_cost=now-native_start;
             window_timings=Some((timings,hover_start-repaint_start,now-hover_start));

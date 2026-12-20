@@ -3907,7 +3907,7 @@ impl App {
                                 });
                                 if !self.settings.expand_on_click {
                                     setting_row(ui,crate::tr!("放宽细线呼出范围", "Widen strip hover area"),
-                                        crate::tr!("鼠标停在细线附近也能展开，不扩大点击区域。", "Hover near the strip to open it. The click area stays the same."),
+                                        crate::tr!("不用对准细线，悬停等待和普通模式相同。点击仍会穿透。", "Hover near the strip with the normal delay. Clicks still pass through."),
                                         &mut self.settings.wide_minimal_hover);
                                 }
                                 settings_control_row_right(ui, crate::tr!("展开速度", "Expansion speed"), |ui| {
