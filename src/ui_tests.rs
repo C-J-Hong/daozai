@@ -14789,6 +14789,23 @@ fn light_test()->H{
 }
 
 #[test]
+fn message_light_tessellation_drops_indexless_meshes_without_losing_neighbors(){
+    let ctx=egui::Context::default();
+    let out=ctx.run(Default::default(),|ctx|{
+        let painter=ctx.debug_painter();
+        for i in 0..3 {
+            let rect=Rect::from_min_size(egui::pos2(i as f32*20.0,0.0),Vec2::splat(16.0));
+            let mut mesh=egui::Mesh::default();
+            mesh.add_colored_rect(rect,egui::Color32::WHITE);
+            if i==1 {mesh.indices.clear();}
+            painter.with_clip_rect(rect).add(egui::Shape::mesh(mesh));
+        }
+    });
+    let jobs=ctx.tessellate(out.shapes,out.pixels_per_point);
+    assert_eq!(jobs.iter().map(|j|j.clip_rect.left()).collect::<Vec<_>>(),[0.0,40.0]);
+}
+
+#[test]
 fn message_light_plays_once_then_returns_to_idle(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=light_test();
     h.app.receive_wechat_reminder_from(10,20);
