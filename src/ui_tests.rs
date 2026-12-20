@@ -14402,7 +14402,7 @@ fn mouse_passthrough_enabled_keeps_hover_expansion_and_automatic_avoidance() {
     let mut h = H::new();
     let center = Pos2::new(WIN_W / 2.0, 12.0);
     assert!(h.app.active_mouse_passthrough_key().is_none());
-    h.app.mouse_passthrough_enabled = true;
+    h.app.settings.mouse_passthrough_enabled = true;
     assert_eq!(h.app.active_mouse_passthrough_key().map(|key| key.name()), Some("Alt"));
 
     h.hover(center, 1.0);

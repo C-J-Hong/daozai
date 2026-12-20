@@ -165,7 +165,7 @@ fn island_hidden_icons_button_opens_through_the_shared_action_and_reports_failur
 
 #[cfg(windows)]
 #[test]
-fn click_through_settings_can_toggle_interaction_and_save_the_key() {
+fn click_through_settings_restore_the_switch_and_key_after_restart() {
     use crate::model::Settings;
 
     let _guard = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
@@ -239,18 +239,22 @@ fn click_through_settings_can_toggle_interaction_and_save_the_key() {
         general = frame(&mut h);
     }
     general = frame(&mut h);
+    let restart = || App::new(&egui::Context::default(), Options { fetch_lyrics: false, pet_idle: 1e9 });
     assert!(h.app.active_mouse_passthrough_key().is_none());
     let enabled = click(&mut h, toggle(&general));
     assert_eq!(h.app.active_mouse_passthrough_key().map(|key| key.name()), Some("Alt"));
+    assert_eq!(restart().active_mouse_passthrough_key().map(|key| key.name()), Some("Alt"));
     let choices = click(&mut h, label(&enabled, "Alt"));
     let changed = click(&mut h, label(&choices, "Ctrl"));
     assert_eq!(h.app.active_mouse_passthrough_key().map(|key| key.name()), Some("Ctrl"));
 
-    let restarted = App::new(&egui::Context::default(), Options { fetch_lyrics: false, pet_idle: 1e9 });
-    assert!(restarted.active_mouse_passthrough_key().is_none());
-    assert_eq!(restarted.settings.mouse_passthrough_key.name(), "Ctrl");
+    assert_eq!(restart().active_mouse_passthrough_key().map(|key| key.name()), Some("Ctrl"));
+
     let _ = click(&mut h, toggle(&changed));
     assert!(h.app.active_mouse_passthrough_key().is_none());
+    let restarted = restart();
+    assert!(restarted.active_mouse_passthrough_key().is_none());
+    assert_eq!(restarted.settings.mouse_passthrough_key.name(), "Ctrl");
 }
 
 #[test]
@@ -1394,7 +1398,6 @@ fn settings_search_locates_new_rows_without_changing_settings_or_running_actions
         let stored = crate::model::config_dir().join("settings.txt");
         let before_file = std::fs::read(&stored).ok();
         let pending = ui.h.app.pending.len();
-        let through = ui.h.app.mouse_passthrough_enabled;
         let synthetic = "fixture-notification-content-4892";
         ui.h.app.listener_status = synthetic.into();
         let cases = [
@@ -1443,7 +1446,6 @@ fn settings_search_locates_new_rows_without_changing_settings_or_running_actions
         assert_eq!(format!("{:?}", ui.h.app.settings), before);
         assert_eq!(std::fs::read(&stored).ok(), before_file);
         assert_eq!(ui.h.app.pending.len(), pending);
-        assert_eq!(ui.h.app.mouse_passthrough_enabled, through);
     }
 }
 
