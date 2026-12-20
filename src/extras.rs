@@ -3329,8 +3329,9 @@ impl App {
                 #[cfg(not(feature="sdk-js"))]
                 let plugin_rows=0;
                 let per=(ui.available_height()-80.0)/(builtin_rows+plugin_rows) as f32;
-                let row_h=(per-6.0).clamp(20.0,32.0);
-                let row_gap=(per-3.0-row_h).clamp(0.0,3.0);
+                // 图标高 23 点。小窗口和插件较多时让列表滚动，保留图标之间的间距。
+                let row_h=(per-6.0).clamp(26.0,32.0);
+                let row_gap=(per-3.0-row_h).clamp(2.0,3.0);
                 let (main, bottom) = groups.split_at(groups.len()-SETTINGS_BOTTOM_ROWS);
                 let (general, features) = main.split_at(4);
                 let builtin_order = self.settings.page_order;
