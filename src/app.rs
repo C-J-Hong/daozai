@@ -3399,20 +3399,18 @@ impl App {
         if let Some(extra)=self.weather_pill_extra(&ctx){ layout.widen(bar::WEATHER,extra); }
         if resident_day.is_none() && !self.settings.show_clock {layout.hide_clock();}
         let wireless=self.wireless_resident();
-        // 放不下整组时不挤压其他常驻项，整组隐藏。减号多占的宽度改由窗口放宽来容纳。
+        // 选中的无线设备始终留在常驻栏上。窗口不够宽就加宽；临时极简刘海的减号也靠加宽留出位置。
         let wireless_w=self.wireless_bar_width();
-        let chrome=32.0+self.unread_stack_len(!self.side());
-        let content=layout.width+if wireless.is_empty(){0.0}else{wireless_w+12.0};
-        let reserve=!self.side() && self.yield_lead()>0.0;
-        if !self.side() {
-            self.bar_horizontal_width=if reserve{(content+chrome).max(WIN_W)}else{WIN_W};
-        }
-        let fit_limit=if reserve{self.resident_limit().max(self.bar_horizontal_width-chrome)}else{self.resident_limit()};
-        if !wireless.is_empty()&&wireless_w<=fit_limit-layout.width-12.0 {
+        if !wireless.is_empty(){
             layout.append_bluetooth(wireless_w);
             let needed=(layout.width+32.0+self.unread_stack_len(true))
                 .min(self.screen.map_or(f32::INFINITY,|screen|screen.width().max(1.0)));
             if !self.side()&&needed>self.horizontal_width {ctx.request_repaint();}
+        }
+        let chrome=32.0+self.unread_stack_len(!self.side());
+        let reserve=!self.side() && self.yield_lead()>0.0;
+        if !self.side() {
+            self.bar_horizontal_width=if reserve{(layout.width+chrome).max(WIN_W)}else{WIN_W};
         }
         #[cfg(feature="sdk-js")]
         {
